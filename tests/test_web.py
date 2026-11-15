@@ -68,7 +68,7 @@ def test_index_serves_the_ui(client):
     response = client.get("/")
 
     assert response.status_code == 200
-    assert "Job Tracker" in response.text
+    assert "JobTrack" in response.text
     assert "text/html" in response.headers["content-type"]
 
 
