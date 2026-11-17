@@ -72,3 +72,23 @@ def test_restart_abandons_stale_sync_of_same_pid(tmp_path):
     SyncRunner(str(path), settings=object())
     with Store(path) as store:
         assert store.begin_sync("again") > run_id  # no SyncBusyError
+
+
+def test_assessment_outcome_hides_its_deadline_from_upcoming(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    from jobtrack import insights
+
+    due = (datetime.now(timezone.utc) + timedelta(days=3)).isoformat()
+    with Store(tmp_path / "t.db") as store:
+        _, app_id = store.record(
+            make_message("Your test", message_id="a", date=datetime.now(timezone.utc)),
+            Classification(kind="assessment", score=9, company="Acme", role="Dev"),
+        )
+        store.set_event_details("a", {"deadline": due})
+        assert len(insights.upcoming(store)) == 1
+        store.update_application(app_id, {"assessment_outcome": "skipped"})
+        assert store.get_application(app_id).status_label == "Assessment (Skipped)"
+        assert insights.upcoming(store) == []
+        store.update_application(app_id, {"assessment_outcome": None})
+        assert len(insights.upcoming(store)) == 1

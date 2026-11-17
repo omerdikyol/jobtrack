@@ -40,7 +40,7 @@ _REJECTION_REASONS = [
         re.compile(
             r"position (?:has been|was|is) (?:filled|closed)|role (?:has been|was|is) (?:filled|closed)|"
             r"no longer (?:hiring|available|open)|on hold|pozisyon (?:doldu|kapan)|alım(?:ı)? durdur",
-            re.I,
+            re.IGNORECASE,
         ),
     ),
     (
@@ -49,14 +49,14 @@ _REJECTION_REASONS = [
         re.compile(
             r"other candidates|another candidate|candidates whose|more closely (?:match|align)|"
             r"better (?:match|fit)|diğer aday|başka bir aday|daha uygun aday",
-            re.I,
+            re.IGNORECASE,
         ),
     ),
 ]
 _AUTOMATED_SENDER = re.compile(
     r"^(?:no-?reply|noreply|do-?not-?reply|notifications?|mailer|bounce|jobs-noreply|"
     r"invitations|messages-noreply|alerts?)",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -373,13 +373,17 @@ def upcoming(store, category=None, as_of=None) -> list[dict]:
         params.append(_to_iso(as_of))
     items = []
     for row in store.conn.execute(
-        f"SELECT e.id, e.application_id, e.kind, e.details, e.thread_id, a.company, a.role "
+        f"SELECT e.id, e.application_id, e.kind, e.details, e.thread_id, a.company, a.role, "
+        f"a.assessment_outcome "
         f"FROM events e JOIN applications a ON a.id = e.application_id WHERE {' AND '.join(where)}",
         params,
     ):
         details = json.loads(row["details"])
         stamp = details.get("when") or details.get("deadline")
         if not stamp or stamp[:10] < today:
+            continue
+        # A deadline for a test the user took or skipped is no longer coming up.
+        if row["kind"] == "assessment" and row["assessment_outcome"] and not details.get("when"):
             continue
         items.append(
             {
@@ -579,7 +583,7 @@ def follow_up_draft(application, events, llm=None) -> dict:
     )
     try:
         text = llm.complete(DRAFT_SYSTEM, prompt).strip()
-    except Exception as exc:  # any provider failure falls back to the template
+    except Exception as exc:  # noqa: BLE001 - any provider failure falls back to the template
         return {"text": template, "source": "template", "error": f"{type(exc).__name__}: {exc}"}
     if not text:
         return {"text": template, "source": "template"}

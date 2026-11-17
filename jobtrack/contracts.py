@@ -24,6 +24,7 @@ class ApplicationUpdate(BaseModel):
     follow_up_on: str | None = None
     status_override: str | None = None
     category: str | None = None
+    assessment_outcome: Literal["done", "skipped"] | None = None
 
 
 class ReviewModel(BaseModel):

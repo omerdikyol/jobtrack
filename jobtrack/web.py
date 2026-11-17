@@ -8,6 +8,7 @@ read models in workspace. SQLite remains the single source of truth.
 from __future__ import annotations
 
 import base64
+import contextlib
 import csv
 import hmac
 import io
@@ -18,7 +19,7 @@ import threading
 import webbrowser
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -113,6 +114,8 @@ def _serialize_application(app: Application) -> dict:
         "follow_up_on": app.follow_up_on,
         "status_override": app.status_override,
         "job_url": app.job_url,
+        "assessment_outcome": app.assessment_outcome,
+        "assessment_outcome_on": app.assessment_outcome_on,
     }
 
 
@@ -244,7 +247,7 @@ def create_app(
                 given = base64.b64decode(
                     request.headers.get("authorization", "")[6:]
                 ).decode().partition(":")[2]
-            except Exception:
+            except ValueError:  # bad base64 or non-UTF-8 credentials
                 given = ""
             if not hmac.compare_digest(given.encode(), password.encode()):
                 return Response(
@@ -261,11 +264,14 @@ def create_app(
     @app.middleware("http")
     async def local_security(request: Request, call_next):
         origin = request.headers.get("origin")
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and origin:
-            if origin.rstrip("/") != str(request.base_url).rstrip("/"):
-                return JSONResponse(
-                    {"detail": "Cross-origin writes are not allowed"}, status_code=403
-                )
+        if (
+            request.method in {"POST", "PUT", "PATCH", "DELETE"}
+            and origin
+            and origin.rstrip("/") != str(request.base_url).rstrip("/")
+        ):
+            return JSONResponse(
+                {"detail": "Cross-origin writes are not allowed"}, status_code=403
+            )
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -279,7 +285,7 @@ def create_app(
 
     @app.get("/api/applications")
     def list_applications(
-        status: list[str] | None = Query(default=None),
+        status: Annotated[list[str] | None, Query()] = None,
         search: str | None = None,
         active: bool = False,
         as_of: str | None = None,
@@ -535,6 +541,12 @@ def create_app(
         for key in ("company", "role", "notes"):
             if key in updates:
                 updates[key] = (updates[key] or "").strip()
+        if "assessment_outcome" in updates:
+            updates["assessment_outcome_on"] = (
+                datetime.now(timezone.utc).date().isoformat()
+                if updates["assessment_outcome"]
+                else None
+            )
         if updates.get("follow_up_on"):
             try:
                 updates["follow_up_on"] = parse_date(
@@ -1065,7 +1077,5 @@ def serve(
 
 
 def _open_browser(url: str) -> None:
-    try:
+    with contextlib.suppress(webbrowser.Error):  # headless machines: not worth failing over
         webbrowser.open(url)
-    except Exception:  # headless machines: not worth failing over
-        pass

@@ -180,6 +180,8 @@ def _application_from_row(row: sqlite3.Row, historical: bool = False) -> Applica
         follow_up_on=None if historical else row["follow_up_on"],
         status_override=None if historical else row["status_override"],
         job_url=row["job_url"],
+        assessment_outcome=None if historical else row["assessment_outcome"],
+        assessment_outcome_on=None if historical else row["assessment_outcome_on"],
     )
 
 
@@ -216,7 +218,7 @@ class Store:
     def close(self) -> None:
         self.conn.close()
 
-    def __enter__(self) -> "Store":
+    def __enter__(self) -> Store:  # noqa: PYI034 - typing.Self needs Python 3.11
         return self
 
     def __exit__(self, *exc) -> None:
@@ -951,6 +953,8 @@ class Store:
             "follow_up_on",
             "status_override",
             "category",
+            "assessment_outcome",
+            "assessment_outcome_on",
         }
         if set(updates) - allowed:
             raise ValueError("Unknown application field")
@@ -958,9 +962,8 @@ class Store:
         category = fields.get("category", current.category)
         if category not in CATEGORIES:
             raise ValueError("Unknown application category")
-        if "company" in fields:
-            if not fields["company"] or not normalize_company(fields["company"]):
-                raise ValueError("Company must contain a name")
+        if "company" in fields and not (fields["company"] and normalize_company(fields["company"])):
+            raise ValueError("Company must contain a name")
         if "company" in fields or "category" in fields:
             old_key = self.conn.execute(
                 "SELECT company_key FROM applications WHERE id = ?", (application_id,)
@@ -991,7 +994,7 @@ class Store:
                         "INSERT INTO meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                         (
                             f"company_aliases:{application_id}",
-                            json.dumps(sorted(set([*aliases, alias]))),
+                            json.dumps(sorted({*aliases, alias})),
                         ),
                     )
             self._refresh_application(application_id)
@@ -1184,7 +1187,7 @@ class Store:
             )
             fills = {
                 field: source[field]
-                for field in ("role", "notes", "follow_up_on", "status_override", "location", "job_url")
+                for field in ("role", "notes", "follow_up_on", "status_override", "location", "job_url", "assessment_outcome", "assessment_outcome_on")
                 if not target[field] and source[field]
             }
             if fills.get("role"):

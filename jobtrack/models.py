@@ -24,7 +24,7 @@ def _split_addresses(header: str) -> list[tuple[str, str]]:
         if char == '"':
             quoted = not quoted
         if char == "," and not quoted:
-            parts.append(("".join(current).strip()))
+            parts.append("".join(current).strip())
             current = []
             continue
         current.append(char)
@@ -176,10 +176,15 @@ class Application:
     status_override: str | None = None
     category: str = "employment"
     job_url: str | None = None
+    assessment_outcome: str | None = None  # "done" or "skipped", set by the user
+    assessment_outcome_on: str | None = None
 
     @property
     def status_label(self) -> str:
-        return STATUS_LABELS.get(self.status, self.status.title())
+        label = STATUS_LABELS.get(self.status, self.status.title())
+        if self.status == "assessment" and self.assessment_outcome:
+            label += " (Completed)" if self.assessment_outcome == "done" else " (Skipped)"
+        return label
 
 
 @dataclass

@@ -120,7 +120,7 @@ def overview(store, as_of=None, category=None) -> dict:
             )
         elif a.follow_up_on and a.follow_up_on <= now.date().isoformat():
             reason = "Follow-up due"
-        elif a.status in ("assessment", "interview"):
+        elif a.status == "interview" or (a.status == "assessment" and not a.assessment_outcome):
             reason = (
                 "Interview in progress"
                 if a.status == "interview"

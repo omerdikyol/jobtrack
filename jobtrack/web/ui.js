@@ -88,10 +88,13 @@ const tones = {
   incomplete: ["#f5f2e9", "#9e967c", "#e9e2d3"],
   ghosted: ["#f2f1ee", "#8a857c", "#e4e1db"],
 };
-export function badge(kind) {
+export function badge(kind, outcome) {
   kind = kind in tones ? kind : "applied";
   const [bg, ink, border] = tones[kind];
-  return `<span class="badge" style="--badge-bg:${bg};--badge-ink:${ink};--badge-border:${border};--stage-color:var(--${kind})"><span class="status-dot"></span>${labels[kind]}</span>`;
+  // A skipped assessment reads as a dead end, so it takes the grey "no response" tone.
+  const tone = kind === "assessment" && outcome === "skipped" ? "ghosted" : kind;
+  const suffix = kind === "assessment" && outcome ? (outcome === "done" ? " (Completed)" : " (Skipped)") : "";
+  return `<span class="badge" style="--badge-bg:${bg};--badge-ink:${ink};--badge-border:${border};--stage-color:var(--${tone})"><span class="status-dot"></span>${labels[kind]}${suffix}</span>`;
 }
 export const shortDate = (iso) =>
   new Date(iso).toLocaleDateString(undefined, {

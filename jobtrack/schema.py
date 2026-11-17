@@ -6,7 +6,7 @@ import sqlite3
 
 from jobtrack.categories import identity_key, infer_category
 
-VERSION = 8
+VERSION = 9
 
 
 def migrate(conn: sqlite3.Connection) -> None:
@@ -150,3 +150,11 @@ def migrate(conn: sqlite3.Connection) -> None:
             if "job_url" not in columns:
                 conn.execute("ALTER TABLE applications ADD COLUMN job_url TEXT")
             conn.execute("PRAGMA user_version = 8")
+
+        if version < 9:
+            # Set by the user when they took or skipped the assessment; no mail says so.
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(applications)")}
+            for column in ("assessment_outcome", "assessment_outcome_on"):
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE applications ADD COLUMN {column} TEXT")
+            conn.execute("PRAGMA user_version = 9")

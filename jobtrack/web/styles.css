@@ -1218,6 +1218,9 @@ th.num .sort-header {
   font-size: 11px;
   color: var(--dim);
 }
+.board-card .badge {
+  margin-top: 8px;
+}
 .board-empty {
   font-size: 12px;
   color: var(--dim);
