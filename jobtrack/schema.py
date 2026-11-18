@@ -6,7 +6,7 @@ import sqlite3
 
 from jobtrack.categories import identity_key, infer_category
 
-VERSION = 9
+VERSION = 10
 
 
 def migrate(conn: sqlite3.Connection) -> None:
@@ -158,3 +158,12 @@ def migrate(conn: sqlite3.Connection) -> None:
                 if column not in columns:
                     conn.execute(f"ALTER TABLE applications ADD COLUMN {column} TEXT")
             conn.execute("PRAGMA user_version = 9")
+
+        if version < 10:
+            # A pre-release build also stamped 9 with a different column
+            # (assessment_done_on); heal databases that skipped the real v9.
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(applications)")}
+            for column in ("assessment_outcome", "assessment_outcome_on"):
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE applications ADD COLUMN {column} TEXT")
+            conn.execute("PRAGMA user_version = 10")
