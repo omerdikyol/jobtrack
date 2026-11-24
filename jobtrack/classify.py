@@ -1507,6 +1507,11 @@ def classify(msg: EmailMessage) -> Classification | None:
         key=lambda item: (item[1], -KIND_PRIORITY.index(item[0])),
     )
     kind, score = best
+    # A mail inviting the candidate to a call often mentions the test they
+    # passed ("you passed the coding assessment... your availability"); the
+    # stronger interview evidence wins there. Offers and rejections stay decisive.
+    if kind == "assessment" and scores.get("interview", 0) > score:
+        kind, score = "interview", scores["interview"]
     if score < MIN_SCORE:
         return None
 

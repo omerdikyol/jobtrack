@@ -257,3 +257,16 @@ def test_explicit_upwork_title_requires_upwork_sender_and_nonempty_heading(
     from jobtrack.classify import upwork_invitation_role
 
     assert upwork_invitation_role(make_message(text, sender=sender)) is None
+
+
+def test_call_invite_after_passed_assessment_is_interview():
+    msg = make_message(
+        "BCG X | Candidate",
+        "Thank you for applying for the position at BCG X. I'm pleased to let you "
+        "know that you have successfully passed the coding assessment. As a next "
+        "step, I would be happy to schedule a brief introductory Zoom call to discuss "
+        "the next steps in the process. Could you please let me know your "
+        "availability over the next few days?",
+        sender="Sude <sude@talent.acquisition.bcg.com>",
+    )
+    assert classify(msg).kind == "interview"
