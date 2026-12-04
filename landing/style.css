@@ -175,3 +175,69 @@ section { padding: 88px 0; position: relative; }
 .js .v-fix .ok { opacity: 0; }
 .js .v-timeline i { height: 0; }
 .foot-links { display: flex; gap: 18px; }
+
+/* ---- The letter: the hero headline as an email, with a stamp that keeps postmarking it (sort.js). */
+.letter { position: relative; max-width: 640px; margin-bottom: 30px; padding: 22px 26px 6px; border: 1px solid var(--line-2); border-radius: 14px;
+  background: linear-gradient(180deg, rgba(31, 28, 24, 0.92), rgba(24, 22, 19, 0.92)); box-shadow: 0 30px 70px -30px rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.letter-row { display: flex; gap: 14px; margin: 0; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: .92rem; color: var(--ink); }
+.letter-row span { width: 64px; flex: none; color: var(--dim); font: .8rem/1.9 var(--mono); }
+.letter-row.subj { border-bottom: 0; padding-bottom: 0; }
+.letter h1 { margin: 6px 0 18px; }
+.stamp { position: absolute; top: 18px; right: 22px; display: grid; place-items: center; width: 112px; height: 112px; border-radius: 50%; rotate: -12deg;
+  color: var(--c); border: 3px solid var(--c); box-shadow: inset 0 0 0 5px var(--surface-2), inset 0 0 0 7px var(--c); text-align: center; line-height: 1.1;
+  mix-blend-mode: screen; opacity: .9; }
+.stamp b { font: 700 .95rem var(--mono); letter-spacing: .06em; text-transform: uppercase; margin-top: 18px; }
+.stamp small { font: .62rem var(--mono); letter-spacing: .2em; text-transform: uppercase; opacity: .8; margin-bottom: 22px; }
+@media (max-width: 860px) { .stamp { width: 84px; height: 84px; top: 12px; right: 12px; } .stamp b { font-size: .72rem; margin-top: 12px; } .stamp small { font-size: .5rem; margin-bottom: 14px; } .letter { padding: 18px 18px 4px; } }
+@media (prefers-reduced-motion: no-preference) {
+  .stamp.thump { animation: thump .42s cubic-bezier(.3, 1.4, .5, 1) both; }
+  @keyframes thump { 0% { scale: 2.1; opacity: 0; filter: blur(4px); } 60% { scale: .92; opacity: .95; filter: none; } 100% { scale: 1; } }
+  .letter.jolt { animation: jolt .3s ease-out .2s; }
+  @keyframes jolt { 30% { translate: 0 3px; } }
+}
+
+/* ---- The sort: an inbox list and a five-column board; sort.js moves the cards between them by scroll. */
+section.sort { padding: 0; border-bottom: 1px solid var(--line); }
+.sort-stage { padding: 88px 0; }
+.sort-grid { position: relative; display: grid; grid-template-columns: minmax(0, 340px) minmax(0, 1fr); gap: 28px; }
+.s-inbox { padding: 14px 12px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); }
+.slots { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+#in-slots li { height: 48px; border-radius: 8px; border: 1px dashed transparent; transition: border-color .3s; }
+#in-slots li.read { border-color: var(--line); }
+.s-board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; align-content: start; }
+.col { min-height: 260px; padding: 10px 8px; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--surface) 60%, transparent); }
+.col-h { display: flex; align-items: center; gap: 7px; margin-bottom: 10px; font: 600 .74rem var(--mono); color: var(--muted); white-space: nowrap; }
+.col-h i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+.col-h span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.col-h b { margin-left: auto; padding-left: 4px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.col .slots li { height: 40px; }
+.s-cards { position: absolute; inset: 0; pointer-events: none; }
+.card { position: absolute; left: 0; top: 0; overflow: hidden; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line-2);
+  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, .8); will-change: transform; }
+.card .full, .card .mini { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; padding: 0 12px; white-space: nowrap; }
+.card .full b { color: var(--ink); font-size: .84rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.card .full span { color: var(--dim); font-size: .78rem; overflow: hidden; text-overflow: ellipsis; }
+.card .mini { flex-direction: row; align-items: center; gap: 8px; padding: 0 9px; color: var(--ink); font-size: .8rem; font-weight: 600; }
+.card .mini i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); flex: none; }
+.card .mini span { overflow: hidden; text-overflow: ellipsis; }
+.card .mark { position: absolute; right: 8px; top: 50%; translate: 0 -50%; padding: 1px 7px; border-radius: 99px; border: 1.5px solid var(--c); color: var(--c);
+  font: 700 .62rem var(--mono); letter-spacing: .06em; text-transform: uppercase; rotate: -8deg; background: var(--surface-2); }
+.card.landed { border-color: color-mix(in srgb, var(--c) 45%, var(--line-2)); }
+@media (prefers-reduced-motion: no-preference) {
+  .js section.sort { height: 300vh; }
+  .js .sort-stage { position: sticky; top: 0; height: 100vh; height: 100svh; display: flex; align-items: center; padding: 56px 0 0; }
+  .js .sort-stage > .wrap { width: min(1120px, calc(100% - 32px)); }
+}
+@media (max-width: 760px) {
+  .sort-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  #in-slots li { height: 34px; }
+  .slots { gap: 4px; }
+  .s-board { gap: 5px; }
+  .col { min-height: 150px; padding: 8px 4px; }
+  .col-h { font-size: .58rem; gap: 4px; } .col-h i { display: none; }
+  .col .slots li { height: 30px; }
+  .card .full b { font-size: .76rem; } .card .full span { display: none; }
+  .card .mini { font-size: .62rem; padding: 0 5px; gap: 4px; } .card .mini i { display: none; }
+  .sort-stage .head { margin-bottom: 14px; } .sort-stage .head p { display: none; }
+}

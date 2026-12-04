@@ -41,7 +41,14 @@
     <section class="hero-band">
       <canvas id="mailstream" aria-hidden="true"></canvas>
       <div class="hero wrap">
-        <h1>Your job search,<br class="wide"> built from your inbox.</h1>
+        <!-- The headline is a letter, and a stamp keeps postmarking it with a stage, as jobtrack does to each email. -->
+        <div class="letter">
+          <p class="letter-row"><span>From</span>every company you applied to</p>
+          <p class="letter-row"><span>To</span>you</p>
+          <p class="letter-row subj"><span>Subject</span></p>
+          <h1>Your job search,<br class="wide"> built from your inbox.</h1>
+          <div class="stamp" id="stamp" aria-hidden="true" style="--c: var(--interview)"><b>Interview</b><small>jobtrack</small></div>
+        </div>
         <p class="lead">jobtrack reads the recruiting mail you already received, postmarks every message with its stage, and keeps the pipeline for you. No spreadsheet to feed.</p>
         <div class="actions">
           <a class="btn" href="#demo-section">Watch it work</a>
@@ -49,6 +56,21 @@
         </div>
         <p class="install"><code>pipx install jobtrack</code><button class="copy" data-copy="pipx install jobtrack">Copy</button></p>
         <p class="req">Python 3.10 or newer on macOS, Linux and Windows. Free, MIT license.</p>
+      </div>
+    </section>
+
+    <!-- An inbox sorts itself as you scroll: each email is postmarked with its stage and moves to that column.
+         Invented companies. Without JS, or with reduced motion, it shows the sorted board. -->
+    <section class="sort" id="sort" aria-label="An inbox sorted into a pipeline, as you scroll">
+      <div class="sort-stage">
+        <div class="wrap">
+          <div class="head"><h2>Mail in, pipeline out.</h2><p>Scroll, and watch an inbox sort itself.</p></div>
+          <div class="sort-grid" id="sort-grid">
+            <div class="s-inbox"><div class="pane-h">Inbox <small id="s-left">9 unread</small></div><ol class="slots" id="in-slots"></ol></div>
+            <div class="s-board" id="s-board"></div>
+            <div class="s-cards" id="s-cards" aria-hidden="true"></div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -149,5 +171,6 @@
   <script src="hero.js"></script>
   <script src="demo.js"></script>
   <script src="page.js"></script>
+  <script src="sort.js"></script>
 </body>
 </html>
