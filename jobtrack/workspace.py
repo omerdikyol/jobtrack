@@ -126,8 +126,6 @@ def overview(store, as_of=None, category=None) -> dict:
                 if a.status == "interview"
                 else "Assessment in progress"
             )
-        elif days >= 14 and a.status == "applied":
-            reason = f"No update in {days} days"
         elif a.status == "incomplete":
             reason = "Application incomplete"
         if reason:
@@ -205,6 +203,13 @@ def overview(store, as_of=None, category=None) -> dict:
         "activity": activity,
         "weeks": weeks,
         "upcoming": coming[:10],
+        # Questions are about today's data, so a history view has none.
+        "reviews": []
+        if as_of
+        else [
+            {**item, "gmail_url": gmail_thread_url(item.pop("thread_id"))}
+            for item in store.reviews(category)
+        ],
         "goals": goal_progress(settings.load().goals, moments, now),
         "last_sync": store.get_meta("last_sync_at"),
         "as_of": now.date().isoformat() if as_of else None,

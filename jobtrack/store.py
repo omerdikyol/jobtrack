@@ -14,6 +14,7 @@ from pathlib import Path
 
 from jobtrack.categories import CATEGORIES, identity_key, infer_category
 from jobtrack.classify import fold, is_assessment_platform
+from jobtrack.matching import place, reapplied
 from jobtrack.models import (
     STATUS_RANK,
     Application,
@@ -80,6 +81,14 @@ def normalize_role(role: str | None) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", role.lower())).strip()
 
 
+def base_role_key(role_key: str) -> str:
+    """The title part of a role key. A second application to the same title is
+    stored as "title #2", which keeps (company_key, role_key) unique;
+    ``normalize_role`` never produces "#".
+    """
+    return (role_key or "").split("#")[0].strip()
+
+
 def _to_iso(value: datetime) -> str:
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
@@ -98,6 +107,7 @@ def _fold_name(text: str | None) -> str:
 FOLLOW_UP_KINDS = ("rejected", "assessment", "interview", "offer")
 JUST_ACTIVE_SECONDS = 30 * 60
 CHANNEL_TWIN_DAYS = 14
+MANUAL_KINDS = ("assessment", "interview", "offer", "rejected")
 
 
 def _mail_text(msg: EmailMessage) -> str:
@@ -210,6 +220,7 @@ class Store:
             lambda kind: STATUS_RANK.get(kind, -100),
             deterministic=True,
         )
+        self.conn.create_function("base_role_key", 1, base_role_key, deterministic=True)
         self.conn.executescript(SCHEMA)
         self.conn.commit()
         migrate(self.conn)
@@ -232,6 +243,78 @@ class Store:
         return row is not None
 
     def _find_application(self, msg: EmailMessage, cls: Classification) -> int | None:
+        """The application this email belongs to; its latest attempt if the
+        user applied more than once.
+        """
+        found = self._match_application(msg, cls)
+        return None if found is None else self._current_attempt(found, msg)
+
+    def _current_attempt(self, application_id: int, msg: EmailMessage) -> int:
+        """Among repeat applications to one job, the one live at ``msg.date``."""
+        row = self.conn.execute(
+            "SELECT company_key, base_role_key(role_key) AS base FROM applications WHERE id = ?",
+            (application_id,),
+        ).fetchone()
+        # An untitled repeat may be a second attempt at any of the titles.
+        siblings = self.conn.execute(
+            "SELECT id, role_key, first_seen, job_url FROM applications "
+            "WHERE company_key = ? AND (base_role_key(role_key) = ? OR role_key LIKE '#%')",
+            (row["company_key"], row["base"]),
+        ).fetchall()
+        if not any("#" in s["role_key"] for s in siblings):
+            return application_id
+        started = [s for s in siblings if _from_iso(s["first_seen"]) <= msg.date]
+        if not started:
+            return application_id
+        still_open = [
+            s
+            for s in started
+            if not self.conn.execute(
+                "SELECT 1 FROM events WHERE application_id = ? AND event_date < ? "
+                "AND kind IN ('rejected', 'offer')",
+                (s["id"], _to_iso(msg.date)),
+            ).fetchone()
+        ]
+        # Prefer an open attempt on this posting, then an open one whose
+        # posting is unknown: a repeat often carries no link of its own yet.
+        url = msg.job_url
+        same_posting = [s for s in started if url and s["job_url"] == url]
+        pool = (
+            [s for s in still_open if s in same_posting]
+            or [s for s in still_open if not (url and s["job_url"] and s["job_url"] != url)]
+            or same_posting
+            or started
+        )
+        return int(max(pool, key=lambda s: s["first_seen"])["id"])
+
+    def _is_reapplication(
+        self, application_id: int, msg: EmailMessage, cls: Classification
+    ) -> bool:
+        """A confirmation that starts a new application instead of continuing one."""
+        if cls.kind != "applied":
+            return False
+        earlier = [
+            (r["kind"], r["sender"], r["thread_id"], _from_iso(r["event_date"]))
+            for r in self.conn.execute(
+                "SELECT kind, sender, thread_id, event_date FROM events "
+                "WHERE application_id = ? AND event_date < ?",
+                (application_id, _to_iso(msg.date)),
+            )
+        ]
+        if reapplied(earlier, msg.sender_email, msg.thread_id, msg.date):
+            return True
+        # LinkedIn confirming a different posting than the one on file.
+        url = self.conn.execute(
+            "SELECT job_url FROM applications WHERE id = ?", (application_id,)
+        ).fetchone()[0]
+        return bool(
+            msg.job_url
+            and url
+            and msg.job_url != url
+            and any(e[0] == "applied" and "linkedin.com" in e[1].lower() for e in earlier)
+        )
+
+    def _match_application(self, msg: EmailMessage, cls: Classification) -> int | None:
         """Locate the application this email belongs to, if any.
 
         Threading wins, then an exact company+role match, then a company-wide
@@ -250,7 +333,7 @@ class Store:
             return just_active
         if msg.thread_id:
             rows = self.conn.execute(
-                "SELECT DISTINCT a.id, a.role_key, a.role, a.company FROM events e JOIN applications a ON a.id=e.application_id WHERE e.thread_id = ?",
+                "SELECT DISTINCT a.id, base_role_key(a.role_key) AS role_key, a.role, a.company FROM events e JOIN applications a ON a.id=e.application_id WHERE e.thread_id = ?",
                 (msg.thread_id,),
             ).fetchall()
             role_key = normalize_role(cls.role)
@@ -285,14 +368,16 @@ class Store:
         )
         role_key = normalize_role(cls.role)
         rows = self.conn.execute(
-            "SELECT id, role_key, role, last_event_at FROM applications WHERE company_key = ?",
+            "SELECT id, base_role_key(role_key) AS role_key, role, last_event_at FROM applications "
+            "WHERE company_key = ? ORDER BY last_event_at DESC",
             (company_key,),
         ).fetchall()
         if not rows:
             category = infer_category(msg.sender, msg.subject, msg.snippet)
             wanted = normalize_company(_fold_name(cls.company))
             candidates = self.conn.execute(
-                "SELECT id, role_key, role, company, last_event_at FROM applications WHERE category = ?",
+                "SELECT id, base_role_key(role_key) AS role_key, role, company, last_event_at "
+                "FROM applications WHERE category = ? ORDER BY last_event_at DESC",
                 (category,),
             ).fetchall()
             rows = [
@@ -308,6 +393,9 @@ class Store:
                     for r in candidates
                     if _word_prefix(normalize_company(_fold_name(r["company"])), wanted)
                 ]
+        # Repeat applications to one title count once: the live attempt.
+        attempts = {r["id"]: self._current_attempt(r["id"], msg) for r in rows}
+        rows = [r for r in rows if attempts[r["id"]] == r["id"]]
         exact = next(
             (
                 r
@@ -472,9 +560,17 @@ class Store:
         """Manual company renames retain the old name for same-thread followups."""
         return json.loads(self.get_meta(f"company_aliases:{application_id}", "[]"))
 
-    def _create_application(self, msg: EmailMessage, cls: Classification) -> int:
+    def _create_application(
+        self, msg: EmailMessage, cls: Classification, repeat: bool = False
+    ) -> int:
         company = cls.company or "Unknown"
         category = infer_category(msg.sender, msg.subject, msg.snippet)
+        company_key = identity_key(
+            normalize_company(company)
+            if cls.company and company != "Unknown"
+            else f"unknown:{msg.message_id}",
+            category,
+        )
         cursor = self.conn.execute(
             """
             INSERT INTO applications
@@ -483,14 +579,9 @@ class Store:
             """,
             (
                 company,
-                identity_key(
-                    normalize_company(company)
-                    if cls.company and company != "Unknown"
-                    else f"unknown:{msg.message_id}",
-                    category,
-                ),
+                company_key,
                 cls.role,
-                normalize_role(cls.role),
+                self._free_role_key(company_key, normalize_role(cls.role), repeat),
                 cls.kind,
                 _to_iso(msg.date),
                 _to_iso(msg.date),
@@ -499,6 +590,40 @@ class Store:
             ),
         )
         return int(cursor.lastrowid)
+
+    def _free_role_key(
+        self, company_key: str, role_key: str, repeat: bool = False
+    ) -> str:
+        taken = {
+            row[0]
+            for row in self.conn.execute(
+                "SELECT role_key FROM applications WHERE company_key = ?", (company_key,)
+            )
+        }
+        # An untitled repeat is marked as one even when "" itself is free.
+        if repeat and not role_key:
+            taken.add("")
+        key, attempt = role_key, 1
+        while key in taken:
+            attempt += 1
+            key = f"{role_key} #{attempt}".strip()
+        return key
+
+    def _match_targets(self, category: str, before: datetime) -> list[dict]:
+        return [
+            {
+                "id": r["id"],
+                "names": [r["company"], *self._company_aliases(r["id"])],
+                "role": r["role"],
+                "status": r["status"],
+                "last_event_at": r["last_event_at"],
+            }
+            for r in self.conn.execute(
+                "SELECT id, company, role, status, last_event_at FROM applications "
+                "WHERE category = ? AND company <> 'Unknown' AND first_seen <= ?",
+                (category, _to_iso(before)),
+            )
+        ]
 
     def record(
         self, msg: EmailMessage, cls: Classification, replace: bool = False
@@ -526,9 +651,8 @@ class Store:
 
             cls = self._company_from_text(msg, cls)
             # A manual merge outranks every automatic match.
-            application_id = self._merged_application(
-                msg.message_id
-            ) or self._find_application(msg, cls)
+            pinned = self._merged_application(msg.message_id)
+            application_id = pinned or self._find_application(msg, cls)
             if application_id is None and stale_app is not None:
                 original = self.get_application(stale_app)
                 same_company = (
@@ -555,12 +679,56 @@ class Store:
                 original = self.get_application(stale_app)
                 if original and original.company == "Unknown":
                     application_id = stale_app
+            # Applying again after a rejection is a new application, also when
+            # a recheck would put the mail back where it was.
+            repeat = False
+            if (
+                application_id is not None
+                and not pinned
+                and self._is_reapplication(application_id, msg, cls)
+            ):
+                application_id, repeat = None, True
+            candidates: list[int] = []
+            # A recheck may reconsider mail that sits alone in the application it
+            # created, unless the user has touched that application.
+            alone = stale_app is not None and bool(
+                self.conn.execute(
+                    "SELECT 1 FROM applications a WHERE id = ? AND notes = '' "
+                    "AND follow_up_on IS NULL AND status_override IS NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM events WHERE application_id = a.id)",
+                    (stale_app,),
+                ).fetchone()
+            )
+            if (application_id is None and stale_app is None) or (
+                alone and not pinned and application_id in (None, stale_app)
+            ):
+                placed, candidates = place(
+                    msg,
+                    cls.kind,
+                    cls.company,
+                    cls.role,
+                    [
+                        target
+                        for target in self._match_targets(
+                            infer_category(msg.sender, msg.subject, msg.snippet),
+                            msg.date,
+                        )
+                        if target["id"] != stale_app
+                    ],
+                )
+                application_id = placed or application_id
             outcome = "matched"
             if application_id is None and cls.kind == "viewed":
                 return "ignored", None
             if application_id is None:
-                application_id = self._create_application(msg, cls)
+                application_id = self._create_application(msg, cls, repeat)
                 outcome = "created"
+            if candidates:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO match_suggestions(message_id, candidates) "
+                    "VALUES (?, ?)",
+                    (msg.message_id, json.dumps(candidates)),
+                )
 
             self._insert_event(application_id, msg, cls)
             self._fill_application_role(application_id, cls)
@@ -613,6 +781,19 @@ class Store:
         self, application_id: int, cls: Classification
     ) -> None:
         if not cls.role:
+            return
+        row = self.conn.execute(
+            "SELECT company_key, role_key FROM applications WHERE id = ?", (application_id,)
+        ).fetchone()
+        if row["role_key"].startswith("#"):
+            self.conn.execute(
+                "UPDATE applications SET role = ?, role_key = ? WHERE id = ?",
+                (
+                    cls.role,
+                    self._free_role_key(row["company_key"], normalize_role(cls.role)),
+                    application_id,
+                ),
+            )
             return
         self.conn.execute(
             "UPDATE applications SET role = ?, role_key = ? WHERE id = ? AND role_key = '' "
@@ -975,7 +1156,11 @@ class Store:
             )
             fields["company_key"] = identity_key(base_key, category)
         if "role" in fields:
-            fields["role_key"] = normalize_role(fields["role"])
+            old_role_key = self.conn.execute(
+                "SELECT role_key FROM applications WHERE id = ?", (application_id,)
+            ).fetchone()[0]
+            if normalize_role(fields["role"]) != base_role_key(old_role_key):
+                fields["role_key"] = normalize_role(fields["role"])
         if (
             fields.get("status_override")
             and fields["status_override"] not in STATUS_RANK
@@ -1164,11 +1349,12 @@ class Store:
             ).fetchone()
             if source is None or target is None:
                 return False
+            # Both timelines are confirmed as one application, so pin both.
             moved = [
                 row[0]
                 for row in self.conn.execute(
-                    "SELECT message_id FROM events WHERE application_id = ?",
-                    (source_id,),
+                    "SELECT message_id FROM events WHERE application_id IN (?, ?)",
+                    (source_id, target_id),
                 )
             ]
             self.conn.execute(
@@ -1190,8 +1376,6 @@ class Store:
                 for field in ("role", "notes", "follow_up_on", "status_override", "location", "job_url", "assessment_outcome", "assessment_outcome_on")
                 if not target[field] and source[field]
             }
-            if fills.get("role"):
-                fills["role_key"] = source["role_key"]
             if target["notes"] and source["notes"]:
                 fills["notes"] = f"{target['notes']}\n\n{source['notes']}"
             # Later mail under the source's company name should still find
@@ -1207,6 +1391,10 @@ class Store:
             )
             # Delete first: the source's role key may be what fills the target.
             self.conn.execute("DELETE FROM applications WHERE id = ?", (source_id,))
+            if fills.get("role"):
+                fills["role_key"] = self._free_role_key(
+                    target["company_key"], base_role_key(source["role_key"])
+                )
             if fills:
                 self.conn.execute(
                     f"UPDATE applications SET {', '.join(f'{k} = ?' for k in fills)} "
@@ -1229,6 +1417,198 @@ class Store:
             (message_id,),
         ).fetchone()
         return int(row[0]) if row else None
+
+    # -- questions for the user ---------------------------------------------
+    def reviews(self, category: str | None = None) -> list[dict]:
+        """Mail that may belong elsewhere.
+
+        ``match``: it opened its own application but could belong to others.
+        ``split``: a second application is filed inside an earlier one.
+        """
+        apps = {
+            r["id"]: r["category"]
+            for r in self.conn.execute("SELECT id, category FROM applications")
+        }
+        pinned = {
+            row[0]
+            for row in self.conn.execute("SELECT message_id FROM application_merge_messages")
+        }
+        items = []
+        for row in self.conn.execute(
+            "SELECT e.*, s.candidates FROM match_suggestions s "
+            "JOIN events e ON e.message_id = s.message_id"
+        ):
+            candidates = [
+                i
+                for i in json.loads(row["candidates"])
+                if i in apps and i != row["application_id"]
+            ]
+            if candidates and row["message_id"] not in pinned:
+                items.append(("match", row, candidates))
+        earlier: dict[int, list] = {}
+        split = set()
+        for row in self.conn.execute("SELECT * FROM events ORDER BY event_date, id"):
+            app_id, date = row["application_id"], _from_iso(row["event_date"])
+            before = earlier.setdefault(app_id, [])
+            if (
+                row["kind"] == "applied"
+                and app_id not in split
+                and row["message_id"] not in pinned
+                and not row["message_id"].startswith("manual:")
+                and reapplied(
+                    [e for e in before if e[3] < date], row["sender"], row["thread_id"], date
+                )
+            ):
+                split.add(app_id)
+                items.append(("split", row, []))
+            before.append((row["kind"], row["sender"], row["thread_id"], date))
+        items.sort(key=lambda item: item[1]["event_date"], reverse=True)
+        return [
+            {
+                "type": kind,
+                "message_id": row["message_id"],
+                "application_id": row["application_id"],
+                "candidates": candidates,
+                "kind": row["kind"],
+                "subject": row["subject"],
+                "sender": row["sender"],
+                "date": row["event_date"],
+                "snippet": row["snippet"],
+                "thread_id": row["thread_id"],
+            }
+            for kind, row, candidates in items
+            if category is None or apps[row["application_id"]] == category
+        ]
+
+    def move_message(self, message_id: str, target_id: int) -> bool:
+        """The user's answer to a ``match`` question: it belongs to ``target_id``."""
+        source_id = self._event_application(message_id)
+        if source_id is None or self.get_application(target_id) is None:
+            return False
+        alone = self.get_application(source_id).event_count == 1
+        if alone and source_id != target_id:
+            self.merge_applications(source_id, target_id)
+        else:
+            with self.conn:
+                self.conn.execute(
+                    "UPDATE events SET application_id = ? WHERE message_id = ?",
+                    (target_id, message_id),
+                )
+                self._pin(message_id, target_id)
+                self._refresh_application(source_id)
+                self._refresh_application(target_id)
+        with self.conn:
+            self.conn.execute(
+                "DELETE FROM match_suggestions WHERE message_id = ?", (message_id,)
+            )
+        return True
+
+    def split_application(self, message_id: str) -> int | None:
+        """Move this email and everything after it into a new application."""
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            row = self.conn.execute(
+                "SELECT a.*, e.event_date, e.id AS event_id FROM events e "
+                "JOIN applications a ON a.id = e.application_id WHERE e.message_id = ?",
+                (message_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            cursor = self.conn.execute(
+                "INSERT INTO applications (company, company_key, role, role_key, status, "
+                "first_seen, last_event_at, category) VALUES (?, ?, ?, ?, 'applied', ?, ?, ?)",
+                (
+                    row["company"],
+                    row["company_key"],
+                    row["role"],
+                    self._free_role_key(row["company_key"], base_role_key(row["role_key"])),
+                    row["event_date"],
+                    row["event_date"],
+                    row["category"],
+                ),
+            )
+            new_id = int(cursor.lastrowid)
+            self.conn.execute(
+                "UPDATE events SET application_id = ? WHERE application_id = ? "
+                "AND (event_date > ? OR (event_date = ? AND id >= ?))",
+                (new_id, row["id"], row["event_date"], row["event_date"], row["event_id"]),
+            )
+            self.conn.execute(
+                "UPDATE application_merge_messages SET application_id = ? WHERE message_id IN "
+                "(SELECT message_id FROM events WHERE application_id = ?)",
+                (new_id, new_id),
+            )
+            self._pin(message_id, new_id)
+            self._refresh_application(row["id"])
+            self._refresh_application(new_id)
+        return new_id
+
+    def dismiss_review(self, message_id: str) -> None:
+        """Keep things as they are, and do not ask again."""
+        with self.conn:
+            self.conn.execute(
+                "DELETE FROM match_suggestions WHERE message_id = ?", (message_id,)
+            )
+            app_id = self._event_application(message_id)
+            if app_id is not None:
+                self._pin(message_id, app_id)
+
+    def _pin(self, message_id: str, application_id: int) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO application_merge_messages(message_id, application_id) "
+            "VALUES (?, ?)",
+            (message_id, application_id),
+        )
+
+    def add_step(
+        self, application_id: int, kind: str, when: datetime, note: str = ""
+    ) -> bool:
+        """Record what no email says, such as a rejection by phone."""
+        if kind not in MANUAL_KINDS:
+            raise ValueError("Unknown step")
+        with self.conn:
+            if not self.conn.execute(
+                "SELECT 1 FROM applications WHERE id = ?", (application_id,)
+            ).fetchone():
+                return False
+            self.conn.execute(
+                "INSERT INTO events (application_id, message_id, kind, subject, sender, "
+                "event_date, snippet, confidence, matched) "
+                "VALUES (?, ?, ?, 'Added manually', 'You', ?, ?, 1.0, ?)",
+                (
+                    application_id,
+                    f"manual:{uuid.uuid4().hex}",
+                    kind,
+                    _to_iso(when),
+                    note,
+                    json.dumps(["manual"]),
+                ),
+            )
+            # An earlier hand-set status would hide the step just added.
+            self.conn.execute(
+                "UPDATE applications SET status_override = NULL WHERE id = ?",
+                (application_id,),
+            )
+            self._refresh_application(application_id)
+        return True
+
+    def remove_step(self, event_id: int) -> int | None:
+        """Undo a hand-added step. An application keeps at least one event."""
+        with self.conn:
+            row = self.conn.execute(
+                "SELECT application_id, message_id FROM events WHERE id = ?", (event_id,)
+            ).fetchone()
+            if row is None or not row["message_id"].startswith("manual:"):
+                return None
+            count = self.conn.execute(
+                "SELECT COUNT(*) FROM events WHERE application_id = ?",
+                (row["application_id"],),
+            ).fetchone()[0]
+            if count == 1:
+                raise ValueError("This is the application's only step")
+            self.conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
+            self._refresh_application(row["application_id"])
+        return int(row["application_id"])
 
     def mark_false_positive(self, application_id: int) -> int | None:
         """Remove an application, saving enough history to restore it later.

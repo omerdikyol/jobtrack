@@ -153,6 +153,19 @@
             </div>
           </div>
           <div id="digest" class="digest" role="status" hidden></div>
+          <section class="panel questions-panel" id="questions-panel" hidden>
+            <div class="panel-heading">
+              <div>
+                <h2>
+                  Needs your answer
+                  <span class="count-bubble" id="questions-count">0</span>
+                </h2>
+                <p>Mail jobtrack could not place with certainty</p>
+              </div>
+              <span data-icon="mail"></span>
+            </div>
+            <div id="questions" class="questions"></div>
+          </section>
           <div
             class="metrics"
             id="metrics"
@@ -199,15 +212,19 @@
                 <div>
                   <h2>Application volume</h2>
                   <p>
-                    Applications first seen each week. Scroll back through the
-                    whole search; select a week for details.
+                    Applications first seen each week, 8 weeks at a time; select
+                    a week for details.
                   </p>
                 </div>
-                <span class="small-tag" id="chart-range">weekly</span>
+                <span class="chart-pager">
+                  <button type="button" class="button" id="chart-older" aria-label="Show 8 earlier weeks">‹</button>
+                  <span class="small-tag" id="chart-range">weekly</span>
+                  <button type="button" class="button" id="chart-newer" aria-label="Show 8 later weeks">›</button>
+                </span>
               </div>
               <div class="chart-total">
                 <strong id="chart-total">0</strong
-                ><span>applications in the last 8 weeks</span
+                ><span>applications in these 8 weeks</span
                 ><span class="chart-legend"
                   ><span class="legend-swatch"></span>applications
                   <span class="legend-swatch replied"></span>got a reply</span

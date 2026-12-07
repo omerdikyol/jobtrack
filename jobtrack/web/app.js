@@ -18,6 +18,8 @@ import {
   gmailLink,
 } from "./ui.js";
 import { setupSettings } from "./settings.js";
+import { applicationPicker } from "./picker.js";
+import { renderQuestions } from "./reviews-panel.js";
 
 const state = {
   page: "overview",
@@ -65,6 +67,8 @@ const dateOnly = (date) =>
         day: "numeric",
       })
     : "—";
+// The local calendar day, which toISOString() would shift near midnight.
+const today = () => new Date().toLocaleDateString("en-CA");
 const eventIcon = (kind) =>
   kind === "interview"
     ? "interview"
@@ -105,6 +109,7 @@ function go(page) {
   if (page === "applications") renderApplications();
   if (page === "activity") loadActivity();
   if (page === "insights") loadInsights();
+  if (page === "overview" && state.overview) requestAnimationFrame(showLatestWeeks);
 }
 async function refresh() {
   const version = ++refreshVersion;
@@ -201,18 +206,12 @@ function renderOverview() {
     )
     .join("");
   $("welcome").hidden = data.total > 0;
+  renderQuestions(data.reviews || [], state.applications, refresh);
   renderGoals(data.goals || []);
   $("last-sync").textContent = data.last_sync
     ? `Last synced ${relative(data.last_sync).toLowerCase()}`
     : "Ready for your first sync";
-  const recent = data.weeks.slice(-8),
-    total = recent.reduce((sum, w) => sum + w.applications, 0),
-    max = Math.max(1, ...data.weeks.map((w) => w.applications));
-  $("chart-total").textContent = total;
-  $("chart-range").textContent =
-    data.weeks.length > 8
-      ? `since ${shortDate(data.weeks[0].week + "T12:00:00")}`
-      : "weekly";
+  const max = Math.max(1, ...data.weeks.map((w) => w.applications));
   $("weekly-chart").style.setProperty("--weeks", data.weeks.length);
   $("weekly-chart").innerHTML = data.weeks
     .map(
@@ -220,9 +219,7 @@ function renderOverview() {
         `<button class="chart-column" data-week="${i}" aria-label="Week of ${e(dateOnly(w.week))}: ${w.applications} applications, ${w.responded} got a reply"><div class="chart-bar" style="height:${w.applications ? Math.max(8, (w.applications / max) * 78) : 2}%">${w.applications ? `<div class="chart-bar-part" style="height:${(w.responded / w.applications) * 100}%"></div><span class="chart-number">${w.applications}</span>` : ""}</div><div class="chart-label">${e(dateOnly(w.week))}</div></button>`,
     )
     .join("");
-  requestAnimationFrame(() => {
-    $("chart-scroll").scrollLeft = $("chart-scroll").scrollWidth;
-  });
+  requestAnimationFrame(showLatestWeeks);
   const pipelineStages = [
     "applied",
     "assessment",
@@ -268,6 +265,30 @@ function renderOverview() {
         "New recruiting messages will show up here after your first sync.",
         "mail",
       );
+}
+// The chart shows 8 weeks at a time; the total and range follow the scroll.
+function showLatestWeeks() {
+  $("chart-scroll").scrollLeft = $("chart-scroll").scrollWidth;
+  describeWeeks();
+}
+function describeWeeks() {
+  const weeks = state.overview?.weeks;
+  if (!weeks) return;
+  const box = $("chart-scroll"),
+    last = weeks.length - 8;
+  // A hidden page has no width; it opens on the latest weeks.
+  const first = box.scrollWidth
+    ? Math.max(0, Math.min(last, Math.round((box.scrollLeft / box.scrollWidth) * weeks.length)))
+    : last;
+  const seen = weeks.slice(first, first + 8);
+  $("chart-total").textContent = seen.reduce((n, w) => n + w.applications, 0);
+  $("chart-range").textContent = `${dateOnly(seen[0].week)} – ${dateOnly(seen.at(-1).week)}`;
+  $("chart-older").disabled = first <= 0;
+  $("chart-newer").disabled = first >= last;
+}
+function pageWeeks(direction) {
+  const box = $("chart-scroll");
+  box.scrollBy({ left: direction * box.clientWidth, behavior: "smooth" });
 }
 // Click a column title to sort by it; click again to flip the direction.
 const stageRank = (status) => stages.indexOf(status);
@@ -420,13 +441,13 @@ async function openDetail(id) {
       .reverse()
       .find((ev) => ev.gmail_url)?.gmail_url;
     $("detail-content").innerHTML =
-      `<div class="detail-top"><span class="eyebrow">${a.category === "freelance" ? "freelance project" : "employment application"} · #${a.id}</span><button class="button icon-button" data-close="detail-dialog" aria-label="Close application details">${icon("close")}</button></div><div class="detail-head"><div class="detail-company">${avatar(a.company)}<div><h2 id="detail-title">${e(a.company)}</h2><p>${e(a.role || "Role not stated")}</p></div></div><div class="detail-head-meta">${badge(a.status, a.assessment_outcome)}<span>First seen ${e(fullDate(a.first_seen))}</span>${a.job_url ? `<a href="${e(a.job_url)}" target="_blank" rel="noopener noreferrer">View job ↗</a>` : ""}${gmailLink(latestURL)}${a.status === "assessment" ? (a.assessment_outcome ? `<span>Assessment ${a.assessment_outcome === "done" ? "done" : "skipped"} ${e(dateOnly(a.assessment_outcome_on))}</span>` : "") + (state.asOf ? "" : a.assessment_outcome ? `<button class="button" data-assessment="" type="button">Undo</button>` : `<button class="button" data-assessment="done" type="button">Mark assessment done</button><button class="button" data-assessment="skipped" type="button">Skipped on purpose</button>`) : ""}</div></div>${state.asOf ? `<div class="snapshot-detail">Email history as of ${e(dateOnly(state.asOf))}. Return to today to edit this application.</div>` : `<section class="detail-section"><details class="detail-edit"><summary>Notes & application details</summary><form id="application-edit"><div class="form-grid"><label>Company<input id="edit-company" value="${e(a.company)}" required maxlength="200"></label><label>Role<input id="edit-role" value="${e(a.role)}" maxlength="300" placeholder="Role not stated"></label></div><label>Work category<select id="edit-category"><option value="employment" ${a.category === "employment" ? "selected" : ""}>Employment</option><option value="freelance" ${a.category === "freelance" ? "selected" : ""}>Freelance</option></select></label><div class="form-grid"><label>Status correction<select id="edit-status"><option value="">Automatic · from email</option>${stages.map((k) => `<option value="${k}" ${a.status_override === k ? "selected" : ""}>${labels[k]}</option>`).join("")}</select></label><label>Follow-up date<input id="edit-followup" value="${e(a.follow_up_on)}" type="date"></label></div><label>Your notes<textarea id="edit-notes" aria-label="Your notes" maxlength="20000" placeholder="Contacts, interview notes, and next actions.">${e(a.notes)}</textarea></label><div id="edit-result" class="form-result" hidden role="status"></div><button class="button button-primary" type="submit">Save application ${icon("check")}</button></form></details>${a.notes ? `<div class="notes-preview">${e(a.notes)}</div>` : ""}${a.follow_up_on ? `<div class="follow-up-summary">${icon("calendar")}Follow up ${e(dateOnly(a.follow_up_on))}</div>` : ""}${a.status_override ? '<div class="follow-up-summary">Status corrected by you. Choose Automatic to use email history again.</div>' : ""}</section><section class="false-positive-section"><button class="button button-danger" id="mark-false-positive" type="button">Mark as not an application</button><span>Removes this application from the workspace. Its emails will stay ignored, but you can review and restore the mark later.</span></section><section class="false-positive-section"><select id="merge-target" aria-label="Application to merge into"><option value="">Merge into…</option>${state.applications.filter((o) => o.id !== a.id).sort((x, y) => x.company.localeCompare(y.company)).map((o) => `<option value="${o.id}">${e(o.company)} · ${e(o.role || "Role not stated")}</option>`).join("")}</select><button class="button" id="merge-application" type="button">Merge</button><span>Moves this duplicate's emails into the chosen application and removes this one.</span></section>`}${historyHTML(a, history)}${contactsHTML(contacts)}${state.asOf || ["offer", "rejected"].includes(a.status) ? "" : `<section class="detail-section"><h3>Follow-up</h3><p class="section-hint">A draft to copy into your mail client. jobtrack can't send mail.</p><button class="button" id="draft-follow-up" type="button">${icon("mail")}Draft a follow-up</button><div id="draft-output"></div></section>`}<section class="detail-section"><h3>Email timeline <span class="count-bubble">${events.length}</span></h3><ol class="timeline">${[
+      `<div class="detail-top"><span class="eyebrow">${a.category === "freelance" ? "freelance project" : "employment application"} · #${a.id}</span><button class="button icon-button" data-close="detail-dialog" aria-label="Close application details">${icon("close")}</button></div><div class="detail-head"><div class="detail-company">${avatar(a.company)}<div><h2 id="detail-title">${e(a.company)}</h2><p>${e(a.role || "Role not stated")}</p></div></div><div class="detail-head-meta">${badge(a.status, a.assessment_outcome)}<span>First seen ${e(fullDate(a.first_seen))}</span>${a.job_url ? `<a href="${e(a.job_url)}" target="_blank" rel="noopener noreferrer">View job ↗</a>` : ""}${gmailLink(latestURL)}${a.status === "assessment" ? (a.assessment_outcome ? `<span>Assessment ${a.assessment_outcome === "done" ? "done" : "skipped"} ${e(dateOnly(a.assessment_outcome_on))}</span>` : "") + (state.asOf ? "" : a.assessment_outcome ? `<button class="button" data-assessment="" type="button">Undo</button>` : `<button class="button" data-assessment="done" type="button">Mark assessment done</button><button class="button" data-assessment="skipped" type="button">Skipped on purpose</button>`) : ""}</div></div>${state.asOf ? `<div class="snapshot-detail">Email history as of ${e(dateOnly(state.asOf))}. Return to today to edit this application.</div>` : `<section class="detail-section"><details class="detail-edit"><summary>Notes & application details</summary><form id="application-edit"><div class="form-grid"><label>Company<input id="edit-company" value="${e(a.company)}" required maxlength="200"></label><label>Role<input id="edit-role" value="${e(a.role)}" maxlength="300" placeholder="Role not stated"></label></div><label>Work category<select id="edit-category"><option value="employment" ${a.category === "employment" ? "selected" : ""}>Employment</option><option value="freelance" ${a.category === "freelance" ? "selected" : ""}>Freelance</option></select></label><div class="form-grid"><label>Status correction<select id="edit-status"><option value="">Automatic · from email</option>${stages.map((k) => `<option value="${k}" ${a.status_override === k ? "selected" : ""}>${labels[k]}</option>`).join("")}</select></label><label>Follow-up date<input id="edit-followup" value="${e(a.follow_up_on)}" type="date"></label></div><label>Your notes<textarea id="edit-notes" aria-label="Your notes" maxlength="20000" placeholder="Contacts, interview notes, and next actions.">${e(a.notes)}</textarea></label><div id="edit-result" class="form-result" hidden role="status"></div><button class="button button-primary" type="submit">Save application ${icon("check")}</button></form></details>${a.notes ? `<div class="notes-preview">${e(a.notes)}</div>` : ""}${a.follow_up_on ? `<div class="follow-up-summary">${icon("calendar")}Follow up ${e(dateOnly(a.follow_up_on))}</div>` : ""}${a.status_override ? '<div class="follow-up-summary">Status corrected by you. Choose Automatic to use email history again.</div>' : ""}</section><section class="false-positive-section"><button class="button button-danger" id="mark-false-positive" type="button">Mark as not an application</button><span>Removes this application from the workspace. Its emails will stay ignored, but you can review and restore the mark later.</span></section><section class="false-positive-section"><button class="button" id="merge-open" type="button">Merge into…</button><span>Moves this duplicate's emails into the chosen application and removes this one.</span><div id="merge-picker"></div></section><section class="detail-section"><details class="detail-edit"><summary>Add a step (a phone call, a meeting)</summary><form id="step-form"><div class="form-grid"><label>What happened<select id="step-kind"><option value="rejected">Rejected</option><option value="interview">Interview</option><option value="assessment">Assessment</option><option value="offer">Offer</option></select></label><label>Date<input id="step-date" type="date" value="${today()}" max="${today()}"></label></div><label>Note<input id="step-note" maxlength="2000" placeholder="e.g. The recruiter told me by phone"></label><button class="button button-primary" type="submit">Add step ${icon("check")}</button></form></details></section>`}${historyHTML(a, history)}${contactsHTML(contacts)}${state.asOf || ["offer", "rejected"].includes(a.status) ? "" : `<section class="detail-section"><h3>Follow-up</h3><p class="section-hint">A draft to copy into your mail client. jobtrack can't send mail.</p><button class="button" id="draft-follow-up" type="button">${icon("mail")}Draft a follow-up</button><div id="draft-output"></div></section>`}<section class="detail-section"><h3>Email timeline <span class="count-bubble">${events.length}</span></h3><ol class="timeline">${[
         ...events,
       ]
         .reverse()
         .map(
           (ev) =>
-            `<li class="timeline-event" style="--stage-color:var(--${stages.includes(ev.kind) ? ev.kind : "applied"})"><div class="timeline-head">${badge(ev.kind)}<time datetime="${e(ev.date)}">${e(new Date(ev.date).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" }))}</time></div><h4>${e(ev.subject || "(No subject)")}</h4><div class="timeline-sender">${e(ev.sender)}</div>${ev.snippet ? `<p class="timeline-snippet">${e(ev.snippet)}</p>` : ""}${detailsHTML(ev)}${gmailLink(ev.gmail_url)}<details class="classification"><summary>Classification details</summary><p>${ev.source === "manual" ? "Added by you" : ev.source === "llm" ? "Model analysis" : "Pattern rules"} · ${Math.round(ev.confidence * 100)}% confidence</p>${reviewHTML(ev.review)}</details></li>`,
+            `<li class="timeline-event" style="--stage-color:var(--${stages.includes(ev.kind) ? ev.kind : "applied"})"><div class="timeline-head">${badge(ev.kind)}<time datetime="${e(ev.date)}">${e(new Date(ev.date).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" }))}</time></div><h4>${e(ev.subject || "(No subject)")}</h4><div class="timeline-sender">${e(ev.sender)}</div>${ev.snippet ? `<p class="timeline-snippet">${e(ev.snippet)}</p>` : ""}${detailsHTML(ev)}${gmailLink(ev.gmail_url)}${ev.source === "manual" && events.length > 1 && !state.asOf ? `<button class="text-button" type="button" data-remove-step="${ev.id}">Remove this step</button>` : ""}<details class="classification"><summary>Classification details</summary><p>${ev.source === "manual" ? "Added by you" : ev.source === "llm" ? "Model analysis" : "Pattern rules"} · ${Math.round(ev.confidence * 100)}% confidence</p>${reviewHTML(ev.review)}</details></li>`,
         )
         .join("")}</ol></section>`;
     if (!$("detail-dialog").open) $("detail-dialog").showModal();
@@ -501,23 +522,68 @@ async function openDetail(id) {
       }
       button.disabled = false;
     });
-    $("merge-application")?.addEventListener("click", async (event) => {
-      const target = $("merge-target").value;
-      if (!target) return toast("Choose the application to merge into.");
-      const button = event.currentTarget;
+    $("merge-open")?.addEventListener("click", (event) => {
+      const opener = event.currentTarget;
+      opener.hidden = true;
+      applicationPicker($("merge-picker"), {
+        apps: state.applications.filter((o) => o.id !== a.id),
+        company: a.company,
+        action: "Merge into",
+        onChoose: async (target, button) => {
+          button.disabled = true;
+          try {
+            await api(`/api/applications/${a.id}/merge-into/${target}`, {
+              method: "POST",
+            });
+            await refresh();
+            await openDetail(target);
+            toast("Applications merged.");
+          } catch (error) {
+            toast(error.message);
+            button.disabled = false;
+          }
+        },
+        onCancel: () => {
+          $("merge-picker").innerHTML = "";
+          opener.hidden = false;
+          opener.focus();
+        },
+      });
+    });
+    $("step-form")?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const button = event.submitter;
       button.disabled = true;
       try {
-        await api(`/api/applications/${a.id}/merge-into/${target}`, {
-          method: "POST",
+        await write(`/api/applications/${a.id}/steps`, {
+          kind: $("step-kind").value,
+          on: $("step-date").value || null,
+          note: $("step-note").value,
         });
         await refresh();
-        await openDetail(target);
-        toast("Applications merged.");
+        await openDetail(a.id);
+        toast("Step added.");
       } catch (error) {
         toast(error.message);
         button.disabled = false;
       }
     });
+    document.querySelectorAll("[data-remove-step]").forEach((button) =>
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          await api(`/api/events/${button.dataset.removeStep}`, {
+            method: "DELETE",
+          });
+          await refresh();
+          await openDetail(a.id);
+          toast("Step removed.");
+        } catch (error) {
+          toast(error.message);
+          button.disabled = false;
+        }
+      }),
+    );
     $("mark-false-positive")?.addEventListener("click", async (event) => {
       const button = event.currentTarget;
       if (
@@ -1343,6 +1409,9 @@ $("back-to-now").addEventListener("click", () => {
   refresh();
 });
 $("export-button").addEventListener("click", exportCSV);
+$("chart-scroll").addEventListener("scroll", describeWeeks, { passive: true });
+$("chart-older").addEventListener("click", () => pageWeeks(-1));
+$("chart-newer").addEventListener("click", () => pageWeeks(1));
 $("add-open").addEventListener("click", openAdd);
 $("goals-edit").addEventListener("click", openGoals);
 $("goals-form").addEventListener("submit", saveGoals);

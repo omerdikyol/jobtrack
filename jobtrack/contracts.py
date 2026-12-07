@@ -27,6 +27,18 @@ class ApplicationUpdate(BaseModel):
     assessment_outcome: Literal["done", "skipped"] | None = None
 
 
+class NewStep(BaseModel):
+    kind: Literal["assessment", "interview", "offer", "rejected"] = "rejected"
+    on: str | None = None
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class ReviewAnswer(BaseModel):
+    """``target_id`` places a ``match`` question's email; without it, a ``split``."""
+
+    target_id: int | None = None
+
+
 class ReviewModel(BaseModel):
     provider: str = Field(min_length=1, max_length=80)
     model: str = Field(min_length=1, max_length=200)

@@ -167,3 +167,10 @@ def migrate(conn: sqlite3.Connection) -> None:
                 if column not in columns:
                     conn.execute(f"ALTER TABLE applications ADD COLUMN {column} TEXT")
             conn.execute("PRAGMA user_version = 10")
+
+        # Open "which application is this?" questions. Purely additive, so the
+        # version stays put and an older jobtrack can still open the database.
+        conn.execute("""CREATE TABLE IF NOT EXISTS match_suggestions (
+            message_id TEXT PRIMARY KEY,
+            candidates TEXT NOT NULL
+        )""")

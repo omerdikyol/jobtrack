@@ -40,6 +40,8 @@ from jobtrack.config import (
 from jobtrack.contracts import (
     ApplicationUpdate,
     NewApplication,
+    NewStep,
+    ReviewAnswer,
     SettingsUpdate,
     SyncRequest,
 )
@@ -693,6 +695,67 @@ def create_app(
         if application is None:
             raise HTTPException(status_code=404, detail="No such legacy mark")
         return {"application": _serialize_application(application)}
+
+    @contextlib.contextmanager
+    def editing():
+        """A store for a change that a running sync must not race."""
+        with runner._lock:
+            if runner._state.get("status") == "running":
+                raise HTTPException(
+                    status_code=409,
+                    detail="Stop the running sync before changing an application.",
+                )
+            try:
+                with Store(db) as store:
+                    yield store
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/applications/{app_id}/steps", status_code=201)
+    def add_step(app_id: int, payload: NewStep):
+        """What no email says, such as a rejection by phone."""
+        when = datetime.now(timezone.utc)
+        if payload.on:
+            try:
+                day = parse_date(payload.on)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if day < when.date():
+                when = datetime.combine(day, datetime.min.time()).replace(
+                    hour=12, tzinfo=timezone.utc
+                )
+        with editing() as store:
+            if not store.add_step(
+                app_id, payload.kind, when, (payload.note or "").strip()
+            ):
+                raise HTTPException(status_code=404, detail="No such application")
+            return {"application": _serialize_application(store.get_application(app_id))}
+
+    @app.delete("/api/events/{event_id}")
+    def remove_step(event_id: int):
+        with editing() as store:
+            if store.remove_step(event_id) is None:
+                raise HTTPException(status_code=404, detail="No such manual step")
+        return {"ok": True}
+
+    @app.post("/api/reviews/{message_id}/accept")
+    def accept_review(message_id: str, payload: ReviewAnswer):
+        with editing() as store:
+            if payload.target_id is None:
+                target = store.split_application(message_id)
+            elif store.move_message(message_id, payload.target_id):
+                target = payload.target_id
+            else:
+                target = None
+        if target is None:
+            raise HTTPException(status_code=404, detail="That email or application is gone")
+        return {"application_id": target}
+
+    @app.post("/api/reviews/{message_id}/dismiss")
+    def dismiss_review(message_id: str):
+        with editing() as store:
+            store.dismiss_review(message_id)
+        return {"ok": True}
 
     @app.get("/api/overview")
     def workspace_overview(

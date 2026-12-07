@@ -1,0 +1,247 @@
+"""Repeat applications, recruiter mail from elsewhere, and hand-added steps."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from fastapi.testclient import TestClient
+
+from jobtrack.models import Classification
+from jobtrack.store import Store
+from jobtrack.web import create_app
+from jobtrack.workspace import overview
+from tests.helpers import make_message
+
+BASE = datetime(2026, 11, 29, 9, tzinfo=timezone.utc)
+LINKEDIN = "LinkedIn <jobs-noreply@linkedin.com>"
+SENT = "Başvurunuz AnkaGo şirketine gönderildi"
+ROLE = "Backend & AI Engineer"
+
+
+@pytest.fixture
+def store(tmp_path):
+    with Store(tmp_path / "test.db", ghost_after_days=0) as s:
+        yield s
+
+
+def mail(mid, day, subject=SENT, sender=LINKEDIN, thread=None, body="", job_url=""):
+    message = make_message(
+        subject,
+        message_id=mid,
+        thread_id=thread or mid,
+        sender=sender,
+        date=BASE + timedelta(days=day),
+        body=body,
+    )
+    message.job_url = job_url
+    return message
+
+
+def said(kind, company="AnkaGo", role=ROLE):
+    return Classification(kind=kind, score=8, company=company, role=role, matched=[kind])
+
+
+def ankago(store, second_role=ROLE):
+    """The reported timeline: applied, rejected, applied again."""
+    history = [
+        (mail("a1", 0, thread="t"), said("applied")),
+        (mail("r1", 3, "AnkaGo şirketindeki başvurunuz"), said("rejected")),
+        (mail("a2", 6, thread="t"), said("applied", role=second_role)),
+    ]
+    return [store.record(m, c)[1] for m, c in history], history
+
+
+@pytest.mark.parametrize("second_role", [ROLE, None])
+def test_applying_again_after_rejection_is_a_new_application(store, second_role):
+    (first, rejected, second), history = ankago(store, second_role)
+
+    assert first == rejected != second
+    assert store.get_application(first).status == "rejected"
+    assert store.get_application(second).status == "applied"
+
+    # The next rejection answers the open attempt, not the closed one.
+    _, answered = store.record(mail("r2", 9, "Update"), said("rejected"))
+    assert answered == second
+
+    # A full recheck keeps them apart.
+    for message, cls in history:
+        store.record(message, cls, replace=True)
+    assert len(store.list_applications()) == 2
+    assert [e.message_id for e in store.get_events(first)] == ["a1", "r1"]
+
+
+def test_third_attempt_and_edits_keep_working(store):
+    (_, _, second), _ = ankago(store)
+    store.record(mail("r2", 9, "Update"), said("rejected"))
+    _, third = store.record(mail("a3", 12), said("applied"))
+
+    assert third != second and len(store.list_applications()) == 3
+    # Saving the detail form of a repeat must not collide with its sibling.
+    store.update_application(third, {"company": "AnkaGo", "role": ROLE, "notes": "x"})
+
+
+def test_the_other_channel_confirming_is_not_a_new_application(store):
+    _, first = store.record(mail("a1", 0), said("applied"))
+    _, twin = store.record(
+        mail("a2", 0.01, "Thanks for applying", sender="AnkaGo <hr@ankago.com>"),
+        said("applied"),
+    )
+    assert twin == first
+
+
+def test_linkedin_confirming_another_posting_is_a_new_application(store):
+    _, first = store.record(mail("a1", 0, job_url="https://l/jobs/view/1/"), said("applied"))
+    _, second = store.record(mail("a2", 0.1, job_url="https://l/jobs/view/2/"), said("applied"))
+    assert first != second
+
+
+def test_already_merged_history_can_be_split(store):
+    (first, _, second), _ = ankago(store)
+    # Put it into the state the old matching left behind.
+    with store.conn:
+        store.conn.execute("UPDATE events SET application_id = ?", (first,))
+        store.conn.execute("DELETE FROM applications WHERE id = ?", (second,))
+
+    (question,) = store.reviews()
+    assert question["type"] == "split" and question["message_id"] == "a2"
+    new = store.split_application("a2")
+
+    assert store.get_application(first).status == "rejected"
+    assert store.get_application(new).status == "applied"
+    assert store.reviews() == []
+
+
+def recruiter(mid, subject, body="", name="Jane <jane@talentpartners.io>"):
+    return mail(mid, 5, subject, sender=name, body=body)
+
+
+def test_recruiter_from_another_domain_joins_the_application(store):
+    _, app = store.record(mail("a1", 0), said("applied"))
+    _, joined = store.record(
+        recruiter("x", "Interview for your AnkaGo application"),
+        said("interview", company="Talentpartners", role=None),
+    )
+    assert joined == app
+    assert store.reviews() == []
+
+
+def test_an_uncertain_recruiter_mail_asks(store):
+    _, backend = store.record(mail("a1", 0), said("applied"))
+    _, data = store.record(mail("a2", 0), said("applied", role="Data Engineer"))
+    _, new = store.record(
+        recruiter("x", "Your AnkaGo interview"),
+        said("interview", company="Talentpartners", role=None),
+    )
+
+    assert new not in (backend, data)
+    (question,) = store.reviews()
+    assert sorted(question["candidates"]) == sorted([backend, data])
+
+    assert store.move_message("x", data)
+    assert store.get_application(data).status == "interview"
+    assert store.get_application(new) is None
+    assert store.reviews() == []
+
+
+@pytest.mark.parametrize(
+    "subject,body",
+    [
+        # Only mentioned in passing.
+        ("Interview invitation", "We saw you worked with AnkaGo before."),
+        # Only the title matches.
+        ("Interview invitation", f"About the {ROLE} position."),
+    ],
+)
+def test_weak_evidence_is_never_attached_silently(store, subject, body):
+    _, app = store.record(mail("a1", 0), said("applied"))
+    _, new = store.record(
+        recruiter("x", subject, body), said("interview", company="Talentpartners", role=None)
+    )
+    assert new != app
+    assert store.reviews()[0]["candidates"] == [app]
+
+    store.dismiss_review("x")
+    assert store.reviews() == []
+
+
+def test_phone_rejection_is_a_step_and_can_be_undone(tmp_path):
+    db = tmp_path / "web.db"
+    client = TestClient(create_app(db_path=db, llm_mode="off"))
+    app = client.post("/api/applications", json={"company": "Acme"}).json()["application"]
+    url = f"/api/applications/{app['id']}"
+
+    added = client.post(f"{url}/steps", json={"kind": "rejected", "note": "by phone"})
+    assert added.json()["application"]["status"] == "rejected"
+    step = client.get(url).json()["events"][-1]
+    assert step["source"] == "manual" and step["snippet"] == "by phone"
+
+    assert client.delete(f"/api/events/{step['id']}").status_code == 200
+    assert client.get(url).json()["application"]["status"] == "applied"
+    only = client.get(url).json()["events"][0]
+    assert client.delete(f"/api/events/{only['id']}").status_code == 400
+
+
+def test_silence_alone_does_not_need_attention(store):
+    store.record(mail("a1", -400), said("applied"))
+    assert overview(store)["attention"] == []
+
+
+def test_review_endpoints(tmp_path):
+    db = tmp_path / "web.db"
+    with Store(db) as store:
+        _, app = store.record(mail("a1", 0), said("applied"))
+        store.record(
+            recruiter("x", "Interview invitation", f"The {ROLE} role."),
+            said("interview", company="Talentpartners", role=None),
+        )
+    client = TestClient(create_app(db_path=db, llm_mode="off"))
+    (question,) = client.get("/api/overview").json()["reviews"]
+    answer = client.post(
+        f"/api/reviews/{question['message_id']}/accept", json={"target_id": app}
+    )
+    assert answer.json() == {"application_id": app}
+    assert client.get("/api/overview").json()["reviews"] == []
+
+
+URL = "https://www.linkedin.com/jobs/view/7/"
+
+
+@pytest.mark.parametrize("merged_by_old_matching", [False, True])
+def test_rejection_with_the_job_link_reaches_the_open_attempt(store, merged_by_old_matching):
+    _, first = store.record(mail("a1", 0, job_url=URL), said("applied"))
+    store.record(mail("r1", 3, "Update", job_url=URL), said("rejected"))
+    _, second = store.record(mail("a2", 6, job_url=URL), said("applied"))
+    if merged_by_old_matching:
+        with store.conn:
+            store.conn.execute("UPDATE events SET application_id = ?", (first,))
+            store.conn.execute("DELETE FROM applications WHERE id = ?", (second,))
+        second = store.split_application("a2")
+
+    _, answered = store.record(mail("r2", 9, "Update", job_url=URL), said("rejected"))
+
+    assert answered == second != first
+
+
+def test_recheck_places_recruiter_mail_that_sits_alone(store):
+    message = recruiter("x", "Interview for your AnkaGo application")
+    cls = said("interview", company="Talentpartners", role=None)
+    # Imported before the application it belongs to was known.
+    _, orphan = store.record(message, cls)
+    _, app = store.record(mail("a1", 0), said("applied"))
+
+    _, placed = store.record(message, cls, replace=True)
+
+    assert placed == app and store.get_application(orphan) is None
+
+
+def test_recheck_asks_once_about_an_old_orphan(store):
+    message = recruiter("x", "Interview invitation", f"The {ROLE} role.")
+    cls = said("interview", company="Talentpartners", role=None)
+    store.record(message, cls)
+    store.record(mail("a1", 0), said("applied"))
+
+    store.record(message, cls, replace=True)
+    assert [q["message_id"] for q in store.reviews()] == ["x"]
+
+    store.dismiss_review("x")
+    store.record(message, cls, replace=True)
+    assert store.reviews() == []
