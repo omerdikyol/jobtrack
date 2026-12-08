@@ -3468,3 +3468,56 @@ dialog .modal-header .icon-button:focus-visible {
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
+.email-modal {
+  width: min(660px, calc(100vw - 28px));
+}
+.email-find {
+  display: flex;
+  gap: 8px;
+}
+.email-find input {
+  flex: 1;
+  min-width: 0;
+}
+.found-emails {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+}
+.found-email {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: start;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+}
+.found-email label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.found-email strong,
+.found-email small,
+.found-email em {
+  display: block;
+  font-size: 12.5px;
+}
+.found-email small {
+  color: var(--muted);
+}
+.found-email em {
+  color: var(--assessment);
+  font-style: normal;
+}
+.found-email a {
+  grid-column: 2;
+  justify-self: start;
+}
+#email-destination {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+}
+#email-destination .question-picker:empty {
+  display: none;
+}

@@ -293,6 +293,9 @@
               <p>Search, filter, and inspect application history.</p>
             </div>
             <div class="heading-actions">
+              <button class="button" id="email-open">
+                <span data-icon="mail"></span>Add email
+              </button>
               <button class="button button-primary" id="add-open">
                 <span data-icon="plus"></span>Add application
               </button>
@@ -507,6 +510,24 @@
           </button>
         </div>
       </form>
+    </dialog>
+    <dialog id="email-dialog" class="modal email-modal" aria-labelledby="email-title">
+      <div class="modal-header">
+        <h2 id="email-title">Add an email</h2>
+        <button class="button icon-button" data-close="email-dialog" aria-label="Close">
+          <span data-icon="close"></span>
+        </button>
+      </div>
+      <p class="modal-description">
+        For mail sync missed. Paste the Gmail link of the conversation, or type
+        search words such as the subject or <code>from:name@company.com</code>.
+      </p>
+      <form id="email-find" class="email-find">
+        <input id="email-query" required maxlength="2000" aria-label="Gmail link or search words" placeholder="https://mail.google.com/mail/u/0/#inbox/…" />
+        <button class="button button-primary" type="submit">Find</button>
+      </form>
+      <div id="email-result" class="form-result" role="status" hidden></div>
+      <div id="email-found"></div>
     </dialog>
     <dialog id="add-dialog" class="modal" aria-labelledby="add-title">
       <div class="modal-header">

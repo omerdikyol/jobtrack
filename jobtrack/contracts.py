@@ -39,6 +39,26 @@ class ReviewAnswer(BaseModel):
     target_id: int | None = None
 
 
+class EmailLookup(BaseModel):
+    query: str = Field(min_length=1, max_length=2000)
+
+
+class PickedEmail(BaseModel):
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")
+    kind: Literal[
+        "applied", "assessment", "interview", "offer", "rejected", "outreach"
+    ]
+
+
+class AddEmails(BaseModel):
+    """``application_id`` to file into; without it, ``company`` names a new one."""
+
+    emails: list[PickedEmail] = Field(min_length=1, max_length=30)
+    application_id: int | None = None
+    company: str | None = Field(default=None, max_length=200)
+    role: str | None = Field(default=None, max_length=300)
+
+
 class ReviewModel(BaseModel):
     provider: str = Field(min_length=1, max_length=80)
     model: str = Field(min_length=1, max_length=200)

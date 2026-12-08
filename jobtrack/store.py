@@ -13,7 +13,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from jobtrack.categories import CATEGORIES, identity_key, infer_category
-from jobtrack.classify import fold, is_assessment_platform
+from jobtrack.classify import (
+    classify,
+    extract_company,
+    extract_role,
+    fold,
+    is_assessment_platform,
+)
 from jobtrack.matching import place, reapplied
 from jobtrack.models import (
     STATUS_RANK,
@@ -108,6 +114,7 @@ FOLLOW_UP_KINDS = ("rejected", "assessment", "interview", "offer")
 JUST_ACTIVE_SECONDS = 30 * 60
 CHANNEL_TWIN_DAYS = 14
 MANUAL_KINDS = ("assessment", "interview", "offer", "rejected")
+EMAIL_KINDS = ("applied", *MANUAL_KINDS, "outreach")
 
 
 def _mail_text(msg: EmailMessage) -> str:
@@ -1329,13 +1336,19 @@ class Store:
             "count": len(marks) + len(legacy),
         }
 
-    def merge_applications(self, source_id: int, target_id: int) -> bool:
+    def merge_applications(
+        self, source_id: int, target_id: int, same_employer: bool = True
+    ) -> bool:
         """Fold one application into another, for duplicates sync split apart.
 
         The source's emails move to the target and stay pinned there through
         ``application_merge_messages``, so a full recheck keeps them together.
         The target keeps its own fields; empty ones are filled from the source.
         Returns False when either application does not exist.
+
+        ``same_employer`` is False when only a stray email is being refiled:
+        its sender's name (an agency, say) must not become an alias, and the
+        target's own timeline is not thereby confirmed.
         """
         if source_id == target_id:
             raise ValueError("An application cannot be merged into itself")
@@ -1349,12 +1362,12 @@ class Store:
             ).fetchone()
             if source is None or target is None:
                 return False
-            # Both timelines are confirmed as one application, so pin both.
+            # Merged timelines are confirmed as one application, so pin both.
             moved = [
                 row[0]
                 for row in self.conn.execute(
                     "SELECT message_id FROM events WHERE application_id IN (?, ?)",
-                    (source_id, target_id),
+                    (source_id, target_id if same_employer else source_id),
                 )
             ]
             self.conn.execute(
@@ -1382,8 +1395,14 @@ class Store:
             # the merged application.
             aliases = {
                 *self._company_aliases(target_id),
-                *self._company_aliases(source_id),
-                normalize_company(_fold_name(source["company"])),
+                *(
+                    [
+                        *self._company_aliases(source_id),
+                        normalize_company(_fold_name(source["company"])),
+                    ]
+                    if same_employer
+                    else []
+                ),
             }
             aliases.discard(normalize_company(_fold_name(target["company"])))
             self.conn.execute(
@@ -1487,7 +1506,7 @@ class Store:
             return False
         alone = self.get_application(source_id).event_count == 1
         if alone and source_id != target_id:
-            self.merge_applications(source_id, target_id)
+            self.merge_applications(source_id, target_id, same_employer=False)
         else:
             with self.conn:
                 self.conn.execute(
@@ -1592,13 +1611,126 @@ class Store:
             self._refresh_application(application_id)
         return True
 
+    # -- mail that sync missed -----------------------------------------------
+    def suggest_application(self, msg: EmailMessage) -> dict:
+        """Where an email the user picked probably belongs, from the rules alone."""
+        found = classify(msg)
+        kind = found.kind if found and found.kind in EMAIL_KINDS else None
+        cls = self._company_from_text(
+            msg,
+            Classification(
+                kind or "interview", 0, extract_company(msg), extract_role(msg)
+            ),
+        )
+        current = self._event_application(msg.message_id)
+        suggested, candidates = current, []
+        if suggested is None:
+            # A reply in a conversation already filed belongs there, whoever
+            # the rules think sent it.
+            threaded = self.conn.execute(
+                "SELECT DISTINCT application_id FROM events WHERE thread_id = ?",
+                (msg.thread_id,),
+            ).fetchall()
+            if len(threaded) == 1:
+                suggested = threaded[0][0]
+        if suggested is None:
+            suggested = self._find_application(msg, cls)
+        if suggested is None:
+            suggested, candidates = place(
+                msg,
+                cls.kind,
+                cls.company,
+                cls.role,
+                self._match_targets(
+                    infer_category(msg.sender, msg.subject, msg.snippet), msg.date
+                ),
+            )
+        return {
+            "kind": kind,
+            "company": cls.company if cls.company != "Unknown" else None,
+            "role": cls.role,
+            "current_id": current,
+            "suggested_id": suggested,
+            "candidates": candidates,
+            "ignored": msg.message_id in self.ignored_message_ids(),
+        }
+
+    def add_email(
+        self,
+        msg: EmailMessage,
+        kind: str,
+        target_id: int | None,
+        company: str | None = None,
+        role: str | None = None,
+    ) -> int:
+        """File an email where the user says. Without ``target_id`` it opens a
+        new application named ``company``.
+
+        Marked "manual" and pinned, so no later sync or recheck changes it.
+        """
+        if kind not in EMAIL_KINDS:
+            raise ValueError("Unknown step")
+        company = (company or "").strip()
+        role = (role or "").strip() or None
+        if target_id is not None and self.get_application(target_id) is None:
+            raise ValueError("That application no longer exists")
+        if target_id is None and not normalize_company(company):
+            raise ValueError("Company must contain a name")
+        cls = Classification(
+            kind,
+            0,
+            company or None,
+            role or extract_role(msg),
+            ["manual"],
+            confidence_override=1.0,
+        )
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            for table in ("ignored_messages", "message_reviews", "match_suggestions"):
+                self.conn.execute(
+                    f"DELETE FROM {table} WHERE message_id = ?", (msg.message_id,)
+                )
+            if target_id is None:
+                target_id = self._create_application(msg, cls)
+            filed = self._event_application(msg.message_id) is not None
+            if filed:
+                self.conn.execute(
+                    "UPDATE events SET kind = ?, confidence = 1.0, matched = ? "
+                    "WHERE message_id = ?",
+                    (kind, json.dumps(["manual"]), msg.message_id),
+                )
+            else:
+                self._pin(msg.message_id, target_id)
+            # A hand-set status would hide the step just added.
+            self.conn.execute(
+                "UPDATE applications SET status_override = NULL WHERE id = ?",
+                (target_id,),
+            )
+        if filed:
+            self.move_message(msg.message_id, target_id)
+        else:
+            self.record(msg, cls)
+        return target_id
+
+    def hand_added_ids(self) -> set[str]:
+        """Gmail messages the user filed; sync leaves them alone."""
+        return {
+            row[0]
+            for row in self.conn.execute(
+                "SELECT message_id FROM events WHERE matched = ? "
+                "AND message_id NOT LIKE 'manual:%'",
+                (json.dumps(["manual"]),),
+            )
+        }
+
     def remove_step(self, event_id: int) -> int | None:
-        """Undo a hand-added step. An application keeps at least one event."""
+        """Undo a hand-added step or email. An application keeps at least one."""
         with self.conn:
             row = self.conn.execute(
-                "SELECT application_id, message_id FROM events WHERE id = ?", (event_id,)
+                "SELECT application_id, message_id, matched FROM events WHERE id = ?",
+                (event_id,),
             ).fetchone()
-            if row is None or not row["message_id"].startswith("manual:"):
+            if row is None or "manual" not in json.loads(row["matched"] or "[]"):
                 return None
             count = self.conn.execute(
                 "SELECT COUNT(*) FROM events WHERE application_id = ?",
@@ -1607,6 +1739,10 @@ class Store:
             if count == 1:
                 raise ValueError("This is the application's only step")
             self.conn.execute("DELETE FROM events WHERE id = ?", (event_id,))
+            self.conn.execute(
+                "DELETE FROM application_merge_messages WHERE message_id = ?",
+                (row["message_id"],),
+            )
             self._refresh_application(row["application_id"])
         return int(row["application_id"])
 

@@ -38,15 +38,18 @@ from jobtrack.config import (
     resolve_credentials,
 )
 from jobtrack.contracts import (
+    AddEmails,
     ApplicationUpdate,
+    EmailLookup,
     NewApplication,
     NewStep,
     ReviewAnswer,
     SettingsUpdate,
     SyncRequest,
 )
-from jobtrack.details import calendar_file
+from jobtrack.details import calendar_file, extract_details
 from jobtrack.gmail_client import GmailClient
+from jobtrack.gmail_link import parse as parse_link
 from jobtrack.jobs import SyncRunner as BackgroundSync
 from jobtrack.llm import (
     PROVIDER_DEFAULTS,
@@ -570,6 +573,101 @@ def create_app(
             raise HTTPException(status_code=404, detail="No such application")
         return {"application": _serialize_application(application)}
 
+    def gmail():
+        """A client for reading particular messages the user asked for."""
+        creds = runner.credentials_loader(
+            credentials_path=resolve_credentials(runner.credentials),
+            token_path=TOKEN_PATH,
+            interactive=False,
+        )
+        return runner.client_factory(creds)
+
+    @contextlib.contextmanager
+    def reading_gmail():
+        try:
+            yield
+        except HTTPException:
+            raise
+        except AuthError as exc:
+            raise HTTPException(
+                status_code=401, detail=f"Gmail authorization failed. {exc}"
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Could not read Gmail. {type(exc).__name__}: {exc}",
+            ) from exc
+
+    def missing(exc: Exception) -> bool:
+        return getattr(getattr(exc, "resp", None), "status", None) in (400, 404)
+
+    def look_up(client, kind: str, value: str) -> list:
+        if kind == "search":
+            return [
+                client.get_message(i)
+                for i in client.iter_message_ids(value, limit=10)
+            ]
+        # An id may name a thread or a single message in it.
+        for read in (client.get_thread, lambda i: [client.get_message(i)]):
+            try:
+                return read(value)[-30:]
+            except Exception as exc:
+                if not missing(exc):
+                    raise
+        return []
+
+    @app.post("/api/emails/find")
+    def find_emails(payload: EmailLookup):
+        kind, value = parse_link(payload.query)
+        messages, own = [], ""
+        if kind != "unreadable":
+            with reading_gmail():
+                client = gmail()
+                messages = look_up(client, kind, value)
+                with contextlib.suppress(Exception):
+                    own = client.profile_email().strip().lower()
+        if not messages and kind != "search":
+            raise HTTPException(
+                status_code=422,
+                detail="That link could not be read. Paste search words instead "
+                "(the subject or the sender), or the Message-ID from Gmail's "
+                "“Show original”.",
+            )
+        with Store(db) as store:
+            return {
+                "emails": [
+                    {
+                        "id": m.message_id,
+                        "subject": m.subject,
+                        "sender": m.sender,
+                        "date": m.date.isoformat(),
+                        "snippet": m.snippet,
+                        "gmail_url": gmail_thread_url(m.thread_id),
+                        "own": bool(own) and m.sender_email.lower() == own,
+                        **store.suggest_application(m),
+                    }
+                    for m in sorted(messages, key=lambda m: m.date)
+                ]
+            }
+
+    @app.post("/api/emails/add", status_code=201)
+    def add_emails(payload: AddEmails):
+        # Fetched again so only Gmail's own content is ever stored.
+        with reading_gmail():
+            client = gmail()
+            picked = [(client.get_message(e.id), e.kind) for e in payload.emails]
+        picked.sort(key=lambda item: item[0].date)
+        target = payload.application_id
+        with editing() as store:
+            for message, step in picked:
+                target = store.add_email(
+                    message, step, target, payload.company, payload.role
+                )
+                store.set_event_details(
+                    message.message_id, extract_details(message, step)
+                )
+        return {"application_id": target}
+
     @app.delete("/api/applications/{app_id}/false-positive")
     def mark_false_positive(app_id: int):
         with runner._lock:
@@ -642,13 +740,7 @@ def create_app(
                 if not store.is_false_positive_message(message_id):
                     raise HTTPException(status_code=404, detail="No such legacy mark")
             try:
-                credentials_path = resolve_credentials(runner.credentials)
-                creds = runner.credentials_loader(
-                    credentials_path=credentials_path,
-                    token_path=TOKEN_PATH,
-                    interactive=False,
-                )
-                client = runner.client_factory(creds)
+                client = gmail()
                 message = client.get_message(message_id)
             except AuthError as exc:
                 raise HTTPException(

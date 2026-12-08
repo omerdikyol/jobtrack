@@ -383,6 +383,14 @@ class GmailClient:
         )
         return parse_message(self._retry(request))
 
+    def get_thread(self, thread_id: str) -> list[EmailMessage]:
+        request = (
+            self.service.users()
+            .threads()
+            .get(userId=self.user_id, id=thread_id, format="full")
+        )
+        return [parse_message(raw) for raw in self._retry(request).get("messages", [])]
+
     def iter_messages(self, query: str, limit: int = 0) -> Iterator[EmailMessage]:
         for message_id in self.iter_message_ids(query, limit=limit):
             yield self.get_message(message_id)
