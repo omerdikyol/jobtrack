@@ -4,6 +4,22 @@ import { api, write } from "./api.js";
 import { $, escapeHTML as e, badge, fullDate, gmailLink, toast } from "./ui.js";
 import { applicationPicker, applicationSummary } from "./picker.js";
 
+// Collapse state survives reloads; the count stays visible while collapsed.
+function setQuestionsCollapsed(collapsed) {
+  $("questions-panel").classList.toggle("collapsed", collapsed);
+  $("questions").hidden = collapsed;
+  const toggle = $("questions-toggle");
+  toggle.setAttribute("aria-expanded", String(!collapsed));
+  toggle.title = collapsed ? "Show questions" : "Hide questions";
+  toggle.setAttribute("aria-label", toggle.title);
+}
+setQuestionsCollapsed(localStorage.getItem("jobtrack-questions-collapsed") === "1");
+$("questions-toggle").addEventListener("click", () => {
+  const collapsed = !$("questions-panel").classList.contains("collapsed");
+  localStorage.setItem("jobtrack-questions-collapsed", collapsed ? "1" : "0");
+  setQuestionsCollapsed(collapsed);
+});
+
 export function renderQuestions(questions, apps, refresh) {
   const byId = new Map(apps.map((a) => [a.id, a]));
   const items = questions.filter((q) => byId.has(q.application_id));

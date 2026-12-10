@@ -3437,6 +3437,15 @@ dialog .modal-header .icon-button:focus-visible {
   border-color: var(--accent);
   margin-bottom: 14px;
 }
+.questions-toggle svg {
+  transition: transform 0.15s;
+}
+.questions-panel.collapsed .questions-toggle svg {
+  transform: rotate(-90deg);
+}
+.questions-panel.collapsed .panel-heading {
+  margin-bottom: 0;
+}
 .question {
   display: grid;
   gap: 9px;
