@@ -168,6 +168,11 @@ def migrate(conn: sqlite3.Connection) -> None:
                     conn.execute(f"ALTER TABLE applications ADD COLUMN {column} TEXT")
             conn.execute("PRAGMA user_version = 10")
 
+        # A link to the CV that was sent, set by whatever made it (CV Studio). Purely
+        # additive, so the version stays put here too.
+        if "cv_url" not in {r[1] for r in conn.execute("PRAGMA table_info(applications)")}:
+            conn.execute("ALTER TABLE applications ADD COLUMN cv_url TEXT")
+
         # Open "which application is this?" questions. Purely additive, so the
         # version stays put and an older jobtrack can still open the database.
         conn.execute("""CREATE TABLE IF NOT EXISTS match_suggestions (

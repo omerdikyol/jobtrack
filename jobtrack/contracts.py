@@ -25,6 +25,9 @@ class ApplicationUpdate(BaseModel):
     status_override: str | None = None
     category: str | None = None
     assessment_outcome: Literal["done", "skipped"] | None = None
+    # web links only: they are shown as links, so no javascript: or data:
+    job_url: str | None = Field(default=None, max_length=2000, pattern=r"^(https?://\S+)?$")
+    cv_url: str | None = Field(default=None, max_length=2000, pattern=r"^(https?://\S+)?$")
 
 
 class NewStep(BaseModel):

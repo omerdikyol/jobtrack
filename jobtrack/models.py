@@ -176,6 +176,7 @@ class Application:
     status_override: str | None = None
     category: str = "employment"
     job_url: str | None = None
+    cv_url: str | None = None  # the CV sent for it, in the tool that made it
     assessment_outcome: str | None = None  # "done" or "skipped", set by the user
     assessment_outcome_on: str | None = None
 

@@ -197,6 +197,7 @@ def _application_from_row(row: sqlite3.Row, historical: bool = False) -> Applica
         follow_up_on=None if historical else row["follow_up_on"],
         status_override=None if historical else row["status_override"],
         job_url=row["job_url"],
+        cv_url=row["cv_url"],
         assessment_outcome=None if historical else row["assessment_outcome"],
         assessment_outcome_on=None if historical else row["assessment_outcome_on"],
     )
@@ -959,7 +960,7 @@ class Store:
         # The inner JOIN drops applications with no activity yet at `as_of`, and
         # the correlated subquery replays the live precedence rules.
         query = f"""
-            SELECT a.id, a.company, a.role, a.category, a.job_url,
+            SELECT a.id, a.company, a.role, a.category, a.job_url, a.cv_url,
                    COUNT(e.id) AS event_count,
                    MIN(e.event_date) AS asof_first,
                    MAX(e.event_date) AS asof_last,
@@ -1143,6 +1144,8 @@ class Store:
             "category",
             "assessment_outcome",
             "assessment_outcome_on",
+            "job_url",
+            "cv_url",
         }
         if set(updates) - allowed:
             raise ValueError("Unknown application field")
@@ -1386,7 +1389,7 @@ class Store:
             )
             fills = {
                 field: source[field]
-                for field in ("role", "notes", "follow_up_on", "status_override", "location", "job_url", "assessment_outcome", "assessment_outcome_on")
+                for field in ("role", "notes", "follow_up_on", "status_override", "location", "job_url", "cv_url", "assessment_outcome", "assessment_outcome_on")
                 if not target[field] and source[field]
             }
             if target["notes"] and source["notes"]:

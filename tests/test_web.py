@@ -693,3 +693,12 @@ def test_settings_use_the_saved_provider_for_the_next_sync(client, db_path, monk
     assert analyzer.mode == "always"
     assert analyzer.llm.provider == "groq"
     assert analyzer.llm.config.model == "openai/gpt-oss-120b"
+
+
+def test_cv_and_job_links_are_web_links(client):
+    app_id = client.get("/api/applications").json()["applications"][0]["id"]
+    links = {"cv_url": "https://cv.example/applications/a", "job_url": "https://www.linkedin.com/jobs/view/1/"}
+    saved = client.patch(f"/api/applications/{app_id}", json=links).json()["application"]
+    assert {k: saved[k] for k in links} == links
+    assert client.patch(f"/api/applications/{app_id}", json={"cv_url": "javascript:alert(1)"}).status_code == 422
+    assert client.patch(f"/api/applications/{app_id}", json={"cv_url": ""}).json()["application"]["cv_url"] == ""

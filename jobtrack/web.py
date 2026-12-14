@@ -119,6 +119,7 @@ def _serialize_application(app: Application) -> dict:
         "follow_up_on": app.follow_up_on,
         "status_override": app.status_override,
         "job_url": app.job_url,
+        "cv_url": app.cv_url,
         "assessment_outcome": app.assessment_outcome,
         "assessment_outcome_on": app.assessment_outcome_on,
     }
