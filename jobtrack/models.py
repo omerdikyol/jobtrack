@@ -204,6 +204,8 @@ class Event:
     review: dict | None = None
     # Interview time, assessment deadline, and links read from the body.
     details: dict | None = None
+    # Day the user marked this interview done; no mail says so.
+    completed_on: str | None = None
 
     @property
     def source(self) -> str:

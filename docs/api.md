@@ -18,6 +18,7 @@ the port can read your tracked applications.
 | `POST /api/applications` | `{company, role, category, applied_on, notes}`: an application with no email |
 | `POST /api/applications/{id}/follow-up-draft?use_model=true` | Follow-up text to copy; template when no model is available |
 | `GET /api/events/{id}/calendar.ics` | Calendar file for an interview time or assessment deadline |
+| `PATCH /api/events/{id}` | `{"completed": true}` marks that one interview done (`false` undoes it) |
 | `GET /api/insights?as_of=DATE` | Funnel, outcomes, companies, reply times, channels, roles, rejections, trend |
 | `GET /api/report?anonymize=true` | The insights as a Markdown retrospective |
 | `GET /api/digest?since=ISO` | Events since a moment, and upcoming interviews and deadlines |

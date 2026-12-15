@@ -1083,6 +1083,7 @@ class Store:
                 thread_id=r["thread_id"],
                 review=json.loads(r["review"]) if r["review"] else None,
                 details=json.loads(r["details"]) if r["details"] else None,
+                completed_on=r["completed_on"],
             )
             for r in rows
         ]
@@ -1762,6 +1763,23 @@ class Store:
                 (json.dumps(["manual"]),),
             )
         }
+
+    def complete_interview(self, event_id: int, done: bool, on: str | None = None) -> int | None:
+        """Mark one interview done (or undo it). Returns its application id."""
+        with self.conn:
+            row = self.conn.execute(
+                "SELECT application_id, kind FROM events WHERE id = ?", (event_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            if row["kind"] != "interview":
+                raise ValueError("Only interviews can be marked completed")
+            day = on or datetime.now(timezone.utc).date().isoformat()
+            self.conn.execute(
+                "UPDATE events SET completed_on = ? WHERE id = ?",
+                (day if done else None, event_id),
+            )
+        return int(row["application_id"])
 
     def remove_step(self, event_id: int) -> int | None:
         """Undo a hand-added step or email. An application keeps at least one."""

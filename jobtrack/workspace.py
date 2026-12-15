@@ -107,6 +107,14 @@ def overview(store, as_of=None, category=None) -> dict:
             if row["kind"] in kinds:
                 known = moments[metric].get(row["application_id"])
                 moments[metric][row["application_id"]] = min(known, when) if known else when
+    # Every interview on file is marked done: nothing is left to prepare for.
+    all_interviews_done = {
+        row[0]
+        for row in store.conn.execute(
+            "SELECT application_id FROM events WHERE kind = 'interview' "
+            "GROUP BY application_id HAVING COUNT(completed_on) = COUNT(*)"
+        )
+    }
     attention = []
     for a in active:
         days = max(0, (now - a.last_event_at).days)
@@ -120,7 +128,9 @@ def overview(store, as_of=None, category=None) -> dict:
             )
         elif a.follow_up_on and a.follow_up_on <= now.date().isoformat():
             reason = "Follow-up due"
-        elif a.status == "interview" or (a.status == "assessment" and not a.assessment_outcome):
+        elif (a.status == "interview" and a.id not in all_interviews_done) or (
+            a.status == "assessment" and not a.assessment_outcome
+        ):
             reason = (
                 "Interview in progress"
                 if a.status == "interview"

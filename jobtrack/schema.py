@@ -173,6 +173,10 @@ def migrate(conn: sqlite3.Connection) -> None:
         if "cv_url" not in {r[1] for r in conn.execute("PRAGMA table_info(applications)")}:
             conn.execute("ALTER TABLE applications ADD COLUMN cv_url TEXT")
 
+        # Day the user marked an interview done (one interview = one event). Additive.
+        if "completed_on" not in {r[1] for r in conn.execute("PRAGMA table_info(events)")}:
+            conn.execute("ALTER TABLE events ADD COLUMN completed_on TEXT")
+
         # Open "which application is this?" questions. Purely additive, so the
         # version stays put and an older jobtrack can still open the database.
         conn.execute("""CREATE TABLE IF NOT EXISTS match_suggestions (

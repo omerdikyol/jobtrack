@@ -374,13 +374,16 @@ def upcoming(store, category=None, as_of=None) -> list[dict]:
     items = []
     for row in store.conn.execute(
         f"SELECT e.id, e.application_id, e.kind, e.details, e.thread_id, a.company, a.role, "
-        f"a.assessment_outcome "
+        f"a.assessment_outcome, e.completed_on "
         f"FROM events e JOIN applications a ON a.id = e.application_id WHERE {' AND '.join(where)}",
         params,
     ):
         details = json.loads(row["details"])
         stamp = details.get("when") or details.get("deadline")
         if not stamp or stamp[:10] < today:
+            continue
+        # An interview the user marked done is no longer coming up.
+        if row["completed_on"]:
             continue
         # A deadline for a test the user took or skipped is no longer coming up.
         if row["kind"] == "assessment" and row["assessment_outcome"] and not details.get("when"):

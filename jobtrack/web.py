@@ -42,6 +42,7 @@ from jobtrack.contracts import (
     ApplicationUpdate,
     EmailLookup,
     NewApplication,
+    EventUpdate,
     NewStep,
     ReviewAnswer,
     SettingsUpdate,
@@ -97,6 +98,7 @@ def _serialize_event(event: Event) -> dict:
         "gmail_url": event.gmail_url,
         "review": event.review,
         "details": event.details,
+        "completed_on": event.completed_on,
         "calendar_url": f"/api/events/{event.id}/calendar.ics"
         if event.details
         and (event.details.get("when") or event.details.get("deadline"))
@@ -822,6 +824,15 @@ def create_app(
                 app_id, payload.kind, when, (payload.note or "").strip()
             ):
                 raise HTTPException(status_code=404, detail="No such application")
+            return {"application": _serialize_application(store.get_application(app_id))}
+
+    @app.patch("/api/events/{event_id}")
+    def update_event(event_id: int, payload: EventUpdate):
+        """Mark one interview completed, or undo that."""
+        with editing() as store:
+            app_id = store.complete_interview(event_id, payload.completed)
+            if app_id is None:
+                raise HTTPException(status_code=404, detail="No such event")
             return {"application": _serialize_application(store.get_application(app_id))}
 
     @app.delete("/api/events/{event_id}")

@@ -266,3 +266,25 @@ def test_backfill_fills_only_empty_job_urls(store):
     assert "b2" not in fetched
     after = store.conn.execute("SELECT status, role, last_event_at FROM applications ORDER BY id").fetchall()
     assert before == after
+
+
+def test_each_interview_is_marked_completed_on_its_own(tmp_path):
+    client = TestClient(create_app(db_path=tmp_path / "web.db", llm_mode="off"))
+    app = client.post("/api/applications", json={"company": "Acme"}).json()["application"]
+    url = f"/api/applications/{app['id']}"
+    for _ in range(3):
+        client.post(f"{url}/steps", json={"kind": "interview"})
+    interviews = [e for e in client.get(url).json()["events"] if e["kind"] == "interview"]
+    assert len(interviews) == 3 and not any(e["completed_on"] for e in interviews)
+
+    assert client.patch(f"/api/events/{interviews[0]['id']}", json={"completed": True}).status_code == 200
+    done = [e["completed_on"] is not None for e in client.get(url).json()["events"] if e["kind"] == "interview"]
+    assert done == [True, False, False]
+    assert client.get(url).json()["application"]["status"] == "interview"
+
+    client.patch(f"/api/events/{interviews[0]['id']}", json={"completed": False})
+    assert not any(e["completed_on"] for e in client.get(url).json()["events"])
+
+    applied = client.get(url).json()["events"][0]
+    assert client.patch(f"/api/events/{applied['id']}", json={"completed": True}).status_code == 400
+    assert client.patch("/api/events/99999", json={"completed": True}).status_code == 404

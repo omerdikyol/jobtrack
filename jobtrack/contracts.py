@@ -30,6 +30,10 @@ class ApplicationUpdate(BaseModel):
     cv_url: str | None = Field(default=None, max_length=2000, pattern=r"^(https?://\S+)?$")
 
 
+class EventUpdate(BaseModel):
+    completed: bool
+
+
 class NewStep(BaseModel):
     kind: Literal["assessment", "interview", "offer", "rejected"] = "rejected"
     on: str | None = None
