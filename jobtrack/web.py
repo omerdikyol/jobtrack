@@ -99,6 +99,7 @@ def _serialize_event(event: Event) -> dict:
         "review": event.review,
         "details": event.details,
         "completed_on": event.completed_on,
+        "declined_on": event.declined_on,
         "calendar_url": f"/api/events/{event.id}/calendar.ics"
         if event.details
         and (event.details.get("when") or event.details.get("deadline"))
@@ -126,6 +127,7 @@ def _serialize_application(app: Application) -> dict:
         "assessment_outcome_on": app.assessment_outcome_on,
         "interviews_total": app.interviews_total,
         "interviews_done": app.interviews_done,
+        "interviews_declined": app.interviews_declined,
     }
 
 
@@ -830,9 +832,13 @@ def create_app(
 
     @app.patch("/api/events/{event_id}")
     def update_event(event_id: int, payload: EventUpdate):
-        """Mark one interview completed, or undo that."""
+        """Mark one interview completed or declined, or undo that."""
+        if payload.completed is not None:
+            outcome = "done" if payload.completed else None
+        else:
+            outcome = "declined" if payload.declined else None
         with editing() as store:
-            app_id = store.complete_interview(event_id, payload.completed)
+            app_id = store.set_interview_outcome(event_id, outcome)
             if app_id is None:
                 raise HTTPException(status_code=404, detail="No such event")
             return {"application": _serialize_application(store.get_application(app_id))}

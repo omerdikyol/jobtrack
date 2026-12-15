@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class SyncRequest(BaseModel):
@@ -31,7 +31,16 @@ class ApplicationUpdate(BaseModel):
 
 
 class EventUpdate(BaseModel):
-    completed: bool
+    """Set exactly one: ``completed`` or ``declined``. False clears that mark."""
+
+    completed: bool | None = None
+    declined: bool | None = None
+
+    @model_validator(mode="after")
+    def _exactly_one(self):
+        if (self.completed is None) == (self.declined is None):
+            raise ValueError("Send either completed or declined")
+        return self
 
 
 class NewStep(BaseModel):

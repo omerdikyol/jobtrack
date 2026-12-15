@@ -181,14 +181,18 @@ class Application:
     assessment_outcome_on: str | None = None
     interviews_total: int = 0
     interviews_done: int = 0  # interviews the user marked completed
+    interviews_declined: int = 0  # interviews the user turned down
 
     @property
     def status_label(self) -> str:
         label = STATUS_LABELS.get(self.status, self.status.title())
         if self.status == "assessment" and self.assessment_outcome:
             label += " (Completed)" if self.assessment_outcome == "done" else " (Skipped)"
-        if self.status == "interview" and self.interviews_total and self.interviews_done == self.interviews_total:
-            label += " (Completed)"
+        if self.status == "interview" and self.interviews_total:
+            if self.interviews_declined == self.interviews_total:
+                label += " (Declined)"
+            elif self.interviews_done + self.interviews_declined == self.interviews_total:
+                label += " (Completed)"
         return label
 
 
@@ -210,6 +214,7 @@ class Event:
     details: dict | None = None
     # Day the user marked this interview done; no mail says so.
     completed_on: str | None = None
+    declined_on: str | None = None  # day the user turned this interview down
 
     @property
     def source(self) -> str:

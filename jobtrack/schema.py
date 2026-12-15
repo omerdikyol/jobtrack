@@ -176,6 +176,9 @@ def migrate(conn: sqlite3.Connection) -> None:
         # Day the user marked an interview done (one interview = one event). Additive.
         if "completed_on" not in {r[1] for r in conn.execute("PRAGMA table_info(events)")}:
             conn.execute("ALTER TABLE events ADD COLUMN completed_on TEXT")
+        # Day the user turned an interview down. Exclusive with completed_on.
+        if "declined_on" not in {r[1] for r in conn.execute("PRAGMA table_info(events)")}:
+            conn.execute("ALTER TABLE events ADD COLUMN declined_on TEXT")
 
         # Open "which application is this?" questions. Purely additive, so the
         # version stays put and an older jobtrack can still open the database.

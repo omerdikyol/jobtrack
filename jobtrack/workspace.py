@@ -107,12 +107,12 @@ def overview(store, as_of=None, category=None) -> dict:
             if row["kind"] in kinds:
                 known = moments[metric].get(row["application_id"])
                 moments[metric][row["application_id"]] = min(known, when) if known else when
-    # Every interview on file is marked done: nothing is left to prepare for.
+    # Every interview on file is marked done or declined: nothing is left to prepare for.
     all_interviews_done = {
         row[0]
         for row in store.conn.execute(
             "SELECT application_id FROM events WHERE kind = 'interview' "
-            "GROUP BY application_id HAVING COUNT(completed_on) = COUNT(*)"
+            "GROUP BY application_id HAVING COUNT(completed_on) + COUNT(declined_on) = COUNT(*)"
         )
     }
     attention = []

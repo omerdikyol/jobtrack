@@ -91,14 +91,16 @@ const tones = {
 // What the badge adds to a stage: the assessment's outcome, or "done" once every interview is.
 export const outcomeOf = (a) =>
   a.status === "interview"
-    ? a.interviews_total && a.interviews_done === a.interviews_total ? "done" : null
+    ? !a.interviews_total || a.interviews_done + a.interviews_declined < a.interviews_total
+      ? null
+      : a.interviews_declined === a.interviews_total ? "declined" : "done"
     : a.assessment_outcome;
 export function badge(kind, outcome) {
   kind = kind in tones ? kind : "applied";
   const [bg, ink, border] = tones[kind];
   // A skipped assessment reads as a dead end, so it takes the grey "no response" tone.
-  const tone = kind === "assessment" && outcome === "skipped" ? "ghosted" : kind;
-  const suffix = kind === "interview" && outcome === "done" ? " (Completed)" : kind === "assessment" && outcome ? (outcome === "done" ? " (Completed)" : " (Skipped)") : "";
+  const tone = (kind === "assessment" && outcome === "skipped") || (kind === "interview" && outcome === "declined") ? "ghosted" : kind;
+  const suffix = kind === "interview" && outcome ? (outcome === "done" ? " (Completed)" : " (Declined)") : kind === "assessment" && outcome ? (outcome === "done" ? " (Completed)" : " (Skipped)") : "";
   return `<span class="badge" style="--badge-bg:${bg};--badge-ink:${ink};--badge-border:${border};--stage-color:var(--${tone})"><span class="status-dot"></span>${labels[kind]}${suffix}</span>`;
 }
 export const shortDate = (iso) =>

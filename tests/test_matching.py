@@ -306,3 +306,31 @@ def test_application_is_completed_only_when_every_interview_is(tmp_path):
     assert seen() == (1, 2, "Interviewing")
     client.patch(f"/api/events/{ids[1]}", json={"completed": True})
     assert seen() == (2, 2, "Interviewing (Completed)")
+
+
+def test_an_interview_can_be_declined_and_declining_replaces_completing(tmp_path):
+    client = TestClient(create_app(db_path=tmp_path / "web.db", llm_mode="off"))
+    app = client.post("/api/applications", json={"company": "Acme"}).json()["application"]
+    url = f"/api/applications/{app['id']}"
+    for _ in range(2):
+        client.post(f"{url}/steps", json={"kind": "interview"})
+    ids = [e["id"] for e in client.get(url).json()["events"] if e["kind"] == "interview"]
+
+    def label():
+        return client.get(url).json()["application"]["status_label"]
+
+    client.patch(f"/api/events/{ids[0]}", json={"completed": True})
+    client.patch(f"/api/events/{ids[0]}", json={"declined": True})
+    first = next(e for e in client.get(url).json()["events"] if e["id"] == ids[0])
+    assert first["completed_on"] is None and first["declined_on"] is not None
+    assert label() == "Interviewing"
+
+    client.patch(f"/api/events/{ids[1]}", json={"declined": True})
+    assert label() == "Interviewing (Declined)"
+    client.patch(f"/api/events/{ids[1]}", json={"completed": True})
+    assert label() == "Interviewing (Completed)"
+
+    client.patch(f"/api/events/{ids[0]}", json={"declined": False})
+    assert label() == "Interviewing"
+    assert client.patch(f"/api/events/{ids[0]}", json={}).status_code == 422
+    assert client.patch(f"/api/events/{ids[0]}", json={"completed": True, "declined": True}).status_code == 422

@@ -202,6 +202,7 @@ def _application_from_row(row: sqlite3.Row, historical: bool = False) -> Applica
         assessment_outcome_on=None if historical else row["assessment_outcome_on"],
         interviews_total=0 if historical else row["interviews_total"],
         interviews_done=0 if historical else row["interviews_done"],
+        interviews_declined=0 if historical else row["interviews_declined"],
     )
 
 
@@ -926,7 +927,8 @@ class Store:
         query = """
             SELECT a.*, COUNT(e.id) AS event_count,
                    COUNT(CASE WHEN e.kind = 'interview' THEN 1 END) AS interviews_total,
-                   COUNT(e.completed_on) AS interviews_done
+                   COUNT(e.completed_on) AS interviews_done,
+                   COUNT(e.declined_on) AS interviews_declined
             FROM applications a
             LEFT JOIN events e ON e.application_id = a.id
         """
@@ -1035,7 +1037,8 @@ class Store:
             """
             SELECT a.*, COUNT(e.id) AS event_count,
                    COUNT(CASE WHEN e.kind = 'interview' THEN 1 END) AS interviews_total,
-                   COUNT(e.completed_on) AS interviews_done
+                   COUNT(e.completed_on) AS interviews_done,
+                   COUNT(e.declined_on) AS interviews_declined
             FROM applications a
             LEFT JOIN events e ON e.application_id = a.id
             WHERE a.id = ?
@@ -1052,7 +1055,8 @@ class Store:
             """
             SELECT a.*, COUNT(e.id) AS event_count,
                    COUNT(CASE WHEN e.kind = 'interview' THEN 1 END) AS interviews_total,
-                   COUNT(e.completed_on) AS interviews_done
+                   COUNT(e.completed_on) AS interviews_done,
+                   COUNT(e.declined_on) AS interviews_declined
             FROM applications a
             LEFT JOIN events e ON e.application_id = a.id
             WHERE a.company_key LIKE ? OR LOWER(a.role) LIKE ?
@@ -1092,6 +1096,7 @@ class Store:
                 review=json.loads(r["review"]) if r["review"] else None,
                 details=json.loads(r["details"]) if r["details"] else None,
                 completed_on=r["completed_on"],
+                declined_on=r["declined_on"],
             )
             for r in rows
         ]
@@ -1772,8 +1777,15 @@ class Store:
             )
         }
 
-    def complete_interview(self, event_id: int, done: bool, on: str | None = None) -> int | None:
-        """Mark one interview done (or undo it). Returns its application id."""
+    def set_interview_outcome(
+        self, event_id: int, outcome: str | None, on: str | None = None
+    ) -> int | None:
+        """Mark one interview "done" or "declined", or clear it with None.
+
+        Returns its application id, or None when there is no such event.
+        """
+        if outcome not in (None, "done", "declined"):
+            raise ValueError("Unknown interview outcome")
         with self.conn:
             row = self.conn.execute(
                 "SELECT application_id, kind FROM events WHERE id = ?", (event_id,)
@@ -1781,11 +1793,15 @@ class Store:
             if row is None:
                 return None
             if row["kind"] != "interview":
-                raise ValueError("Only interviews can be marked completed")
+                raise ValueError("Only interviews can be marked completed or declined")
             day = on or datetime.now(timezone.utc).date().isoformat()
             self.conn.execute(
-                "UPDATE events SET completed_on = ? WHERE id = ?",
-                (day if done else None, event_id),
+                "UPDATE events SET completed_on = ?, declined_on = ? WHERE id = ?",
+                (
+                    day if outcome == "done" else None,
+                    day if outcome == "declined" else None,
+                    event_id,
+                ),
             )
         return int(row["application_id"])
 
