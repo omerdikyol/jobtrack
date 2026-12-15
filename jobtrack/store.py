@@ -820,6 +820,43 @@ class Store:
             "(SELECT DISTINCT application_id FROM events)"
         )
 
+    def backfill_job_urls(self, fetch, dry_run: bool = False) -> tuple[int, int]:
+        """Fill an empty job_url from the application's LinkedIn mail.
+
+        Touches only ``applications.job_url`` where it is NULL or empty: no
+        status, event, role or matching changes. ``fetch(message_id)`` returns
+        the parsed message. Returns (filled, checked).
+        """
+        rows = self.conn.execute(
+            "SELECT a.id, e.message_id FROM applications a "
+            "JOIN events e ON e.application_id = a.id "
+            "WHERE (a.job_url IS NULL OR a.job_url = '') "
+            "AND LOWER(e.sender) LIKE '%linkedin.com%' "
+            "AND e.message_id NOT LIKE 'manual:%' "
+            "ORDER BY a.id, e.event_date"
+        ).fetchall()
+        by_app: dict[int, list[str]] = {}
+        for row in rows:
+            by_app.setdefault(row[0], []).append(row[1])
+        filled = 0
+        for application_id, message_ids in by_app.items():
+            for message_id in message_ids:
+                try:
+                    url = fetch(message_id).job_url
+                except Exception:  # deleted or unreachable mail: try the next
+                    continue
+                if url:
+                    if not dry_run:
+                        with self.conn:
+                            self.conn.execute(
+                                "UPDATE applications SET job_url = ? WHERE id = ? "
+                                "AND (job_url IS NULL OR job_url = '')",
+                                (url, application_id),
+                            )
+                    filled += 1
+                    break
+        return filled, len(by_app)
+
     def _refresh_application(self, application_id: int) -> None:
         rows = self.conn.execute(
             "SELECT kind, event_date FROM events WHERE application_id = ?",

@@ -269,6 +269,28 @@ def notify(title: str, message: str) -> bool:
     return False
 
 
+def cmd_backfill_urls(args: argparse.Namespace) -> int:
+    """Fill missing job links from LinkedIn mail already tracked. Links only."""
+    ensure_data_dir()
+    try:
+        creds = get_credentials(
+            credentials_path=resolve_credentials(args.credentials),
+            token_path=TOKEN_PATH,
+            interactive=not args.no_auth and sys.stdin.isatty(),
+        )
+    except AuthError as exc:
+        err_console.print(f"[red]Not authenticated:[/red] {exc}")
+        return 2
+    client = GmailClient(creds)
+    with Store(args.db) as store:
+        filled, checked = store.backfill_job_urls(
+            client.get_message, dry_run=args.dry_run
+        )
+    verb = "would fill" if args.dry_run else "filled"
+    console.print(f"{verb} {filled} of {checked} applications without a job link")
+    return 0
+
+
 def cmd_add(args: argparse.Namespace) -> int:
     import sqlite3
 
@@ -1085,6 +1107,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Keep employment and freelance work separate",
     )
     p_export.set_defaults(func=cmd_export)
+
+    p_urls = sub.add_parser(
+        "backfill-urls",
+        help="Fill missing job links from tracked LinkedIn mail (links only)",
+    )
+    p_urls.add_argument("--credentials", help="Path to the OAuth client secret JSON")
+    p_urls.add_argument("--no-auth", action="store_true")
+    p_urls.add_argument("--dry-run", action="store_true", help="Count, write nothing")
+    p_urls.set_defaults(func=cmd_backfill_urls)
 
     p_add = sub.add_parser(
         "add", help="Record an application that sent no email"

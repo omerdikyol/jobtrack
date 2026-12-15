@@ -245,3 +245,24 @@ def test_recheck_asks_once_about_an_old_orphan(store):
     store.dismiss_review("x")
     store.record(message, cls, replace=True)
     assert store.reviews() == []
+
+
+def test_backfill_fills_only_empty_job_urls(store):
+    _, plain = store.record(mail("b1", 0), said("applied"))
+    _, kept = store.record(mail("b2", 1, job_url="https://l/jobs/view/9/"), said("applied", role="Other"))
+    before = store.conn.execute("SELECT status, role, last_event_at FROM applications ORDER BY id").fetchall()
+    fetched = []
+
+    def fetch(message_id):
+        fetched.append(message_id)
+        return mail(message_id, 0, job_url="https://www.linkedin.com/jobs/view/5/")
+
+    assert store.backfill_job_urls(fetch, dry_run=True) == (1, 1)
+    assert store.conn.execute("SELECT job_url FROM applications WHERE id=?", (plain,)).fetchone()[0] in (None, "")
+    assert store.backfill_job_urls(fetch) == (1, 1)
+    urls = dict(store.conn.execute("SELECT id, job_url FROM applications").fetchall())
+    assert urls[plain] == "https://www.linkedin.com/jobs/view/5/"
+    assert urls[kept] == "https://l/jobs/view/9/"
+    assert "b2" not in fetched
+    after = store.conn.execute("SELECT status, role, last_event_at FROM applications ORDER BY id").fetchall()
+    assert before == after
