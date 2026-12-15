@@ -288,3 +288,21 @@ def test_each_interview_is_marked_completed_on_its_own(tmp_path):
     applied = client.get(url).json()["events"][0]
     assert client.patch(f"/api/events/{applied['id']}", json={"completed": True}).status_code == 400
     assert client.patch("/api/events/99999", json={"completed": True}).status_code == 404
+
+
+def test_application_is_completed_only_when_every_interview_is(tmp_path):
+    client = TestClient(create_app(db_path=tmp_path / "web.db", llm_mode="off"))
+    app = client.post("/api/applications", json={"company": "Acme"}).json()["application"]
+    url = f"/api/applications/{app['id']}"
+    for _ in range(2):
+        client.post(f"{url}/steps", json={"kind": "interview"})
+    ids = [e["id"] for e in client.get(url).json()["events"] if e["kind"] == "interview"]
+
+    def seen():
+        listed = next(a for a in client.get("/api/applications").json()["applications"] if a["id"] == app["id"])
+        return listed["interviews_done"], listed["interviews_total"], listed["status_label"]
+
+    client.patch(f"/api/events/{ids[0]}", json={"completed": True})
+    assert seen() == (1, 2, "Interviewing")
+    client.patch(f"/api/events/{ids[1]}", json={"completed": True})
+    assert seen() == (2, 2, "Interviewing (Completed)")

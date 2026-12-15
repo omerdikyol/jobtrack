@@ -200,6 +200,8 @@ def _application_from_row(row: sqlite3.Row, historical: bool = False) -> Applica
         cv_url=row["cv_url"],
         assessment_outcome=None if historical else row["assessment_outcome"],
         assessment_outcome_on=None if historical else row["assessment_outcome_on"],
+        interviews_total=0 if historical else row["interviews_total"],
+        interviews_done=0 if historical else row["interviews_done"],
     )
 
 
@@ -922,7 +924,9 @@ class Store:
             )
 
         query = """
-            SELECT a.*, COUNT(e.id) AS event_count
+            SELECT a.*, COUNT(e.id) AS event_count,
+                   COUNT(CASE WHEN e.kind = 'interview' THEN 1 END) AS interviews_total,
+                   COUNT(e.completed_on) AS interviews_done
             FROM applications a
             LEFT JOIN events e ON e.application_id = a.id
         """
@@ -1029,7 +1033,9 @@ class Store:
 
         row = self.conn.execute(
             """
-            SELECT a.*, COUNT(e.id) AS event_count
+            SELECT a.*, COUNT(e.id) AS event_count,
+                   COUNT(CASE WHEN e.kind = 'interview' THEN 1 END) AS interviews_total,
+                   COUNT(e.completed_on) AS interviews_done
             FROM applications a
             LEFT JOIN events e ON e.application_id = a.id
             WHERE a.id = ?
@@ -1044,7 +1050,9 @@ class Store:
     def find_application_by_name(self, needle: str) -> list[Application]:
         rows = self.conn.execute(
             """
-            SELECT a.*, COUNT(e.id) AS event_count
+            SELECT a.*, COUNT(e.id) AS event_count,
+                   COUNT(CASE WHEN e.kind = 'interview' THEN 1 END) AS interviews_total,
+                   COUNT(e.completed_on) AS interviews_done
             FROM applications a
             LEFT JOIN events e ON e.application_id = a.id
             WHERE a.company_key LIKE ? OR LOWER(a.role) LIKE ?

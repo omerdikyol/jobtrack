@@ -179,12 +179,16 @@ class Application:
     cv_url: str | None = None  # the CV sent for it, in the tool that made it
     assessment_outcome: str | None = None  # "done" or "skipped", set by the user
     assessment_outcome_on: str | None = None
+    interviews_total: int = 0
+    interviews_done: int = 0  # interviews the user marked completed
 
     @property
     def status_label(self) -> str:
         label = STATUS_LABELS.get(self.status, self.status.title())
         if self.status == "assessment" and self.assessment_outcome:
             label += " (Completed)" if self.assessment_outcome == "done" else " (Skipped)"
+        if self.status == "interview" and self.interviews_total and self.interviews_done == self.interviews_total:
+            label += " (Completed)"
         return label
 
 

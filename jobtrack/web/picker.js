@@ -5,6 +5,7 @@ import {
   escapeHTML as e,
   avatar,
   badge,
+  outcomeOf,
   fullDate,
   labels,
   stages,
@@ -18,7 +19,7 @@ const plain = (text) =>
     .replace(/\p{M}/gu, "");
 
 export const applicationSummary = (a) =>
-  `${avatar(a.company)}<span class="picker-main"><strong>${e(a.company)}</strong><small>${e(a.role || "Role not stated")}</small><small class="picker-meta">First seen ${e(fullDate(a.first_seen))} · last activity ${e(fullDate(a.last_event_at))} · ${a.event_count} email${a.event_count === 1 ? "" : "s"}</small></span>${badge(a.status, a.assessment_outcome)}`;
+  `${avatar(a.company)}<span class="picker-main"><strong>${e(a.company)}</strong><small>${e(a.role || "Role not stated")}</small><small class="picker-meta">First seen ${e(fullDate(a.first_seen))} · last activity ${e(fullDate(a.last_event_at))} · ${a.event_count} email${a.event_count === 1 ? "" : "s"}</small></span>${badge(a.status, outcomeOf(a))}`;
 
 export function applicationPicker(root, { apps, company, action, onChoose, onCancel }) {
   const home = plain(company);
