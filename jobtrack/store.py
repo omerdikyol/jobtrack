@@ -1811,7 +1811,7 @@ class Store:
         Marked "manual", so no later sync or recheck changes it back. Returns
         its application id, or None when there is no such event.
         """
-        if kind not in EMAIL_KINDS:
+        if kind not in STATUS_RANK:
             raise ValueError("Unknown step")
         with self.conn:
             row = self.conn.execute(
@@ -1828,6 +1828,11 @@ class Store:
                     "UPDATE events SET completed_on = NULL, declined_on = NULL WHERE id = ?",
                     (event_id,),
                 )
+            # A hand-set status would hide the correction.
+            self.conn.execute(
+                "UPDATE applications SET status_override = NULL WHERE id = ?",
+                (row["application_id"],),
+            )
             self._refresh_application(row["application_id"])
         return int(row["application_id"])
 

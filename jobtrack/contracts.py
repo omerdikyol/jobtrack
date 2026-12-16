@@ -36,7 +36,9 @@ class EventUpdate(BaseModel):
 
     completed: bool | None = None
     declined: bool | None = None
-    kind: Literal["applied", "assessment", "interview", "offer", "rejected", "outreach"] | None = None
+    kind: (
+        Literal["viewed", "incomplete", "outreach", "applied", "assessment", "interview", "rejected", "offer"] | None
+    ) = None
 
     @model_validator(mode="after")
     def _exactly_one(self):

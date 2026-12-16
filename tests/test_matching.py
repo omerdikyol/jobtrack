@@ -354,3 +354,15 @@ def test_an_emails_kind_can_be_corrected(tmp_path):
     assert client.patch(path, json={"kind": "fiction"}).status_code == 422
     assert client.patch(path, json={"kind": "offer", "completed": True}).status_code == 422
     assert client.patch("/api/events/99999", json={"kind": "offer"}).status_code == 404
+
+
+def test_a_corrected_synced_email_is_left_alone_by_sync(tmp_path):
+    with Store(tmp_path / "s.db") as store:
+        msg = make_message("Next steps", message_id="gmail1")
+        _, app_id = store.record(msg, Classification("interview", 3, "Acme"))
+        store.update_application(app_id, {"status_override": "offer"})
+        event_id = store.conn.execute("SELECT id FROM events").fetchone()[0]
+        assert store.set_event_kind(event_id, "incomplete") == app_id
+        app = store.get_application(app_id)
+        assert app.status == "incomplete" and app.status_override is None
+        assert "gmail1" in store.hand_added_ids()
