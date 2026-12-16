@@ -1805,6 +1805,32 @@ class Store:
             )
         return int(row["application_id"])
 
+    def set_event_kind(self, event_id: int, kind: str) -> int | None:
+        """Correct what one email was classified as.
+
+        Marked "manual", so no later sync or recheck changes it back. Returns
+        its application id, or None when there is no such event.
+        """
+        if kind not in EMAIL_KINDS:
+            raise ValueError("Unknown step")
+        with self.conn:
+            row = self.conn.execute(
+                "SELECT application_id FROM events WHERE id = ?", (event_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            self.conn.execute(
+                "UPDATE events SET kind = ?, confidence = 1.0, matched = ? WHERE id = ?",
+                (kind, json.dumps(["manual"]), event_id),
+            )
+            if kind != "interview":
+                self.conn.execute(
+                    "UPDATE events SET completed_on = NULL, declined_on = NULL WHERE id = ?",
+                    (event_id,),
+                )
+            self._refresh_application(row["application_id"])
+        return int(row["application_id"])
+
     def remove_step(self, event_id: int) -> int | None:
         """Undo a hand-added step or email. An application keeps at least one."""
         with self.conn:

@@ -334,3 +334,23 @@ def test_an_interview_can_be_declined_and_declining_replaces_completing(tmp_path
     assert label() == "Interviewing"
     assert client.patch(f"/api/events/{ids[0]}", json={}).status_code == 422
     assert client.patch(f"/api/events/{ids[0]}", json={"completed": True, "declined": True}).status_code == 422
+
+
+def test_an_emails_kind_can_be_corrected(tmp_path):
+    client = TestClient(create_app(db_path=tmp_path / "web.db", llm_mode="off"))
+    app = client.post("/api/applications", json={"company": "Acme"}).json()["application"]
+    url = f"/api/applications/{app['id']}"
+    client.post(f"{url}/steps", json={"kind": "interview"})
+    event = next(e for e in client.get(url).json()["events"] if e["kind"] == "interview")
+    path = f"/api/events/{event['id']}"
+    client.patch(path, json={"completed": True})
+
+    assert client.patch(path, json={"kind": "applied"}).status_code == 200
+    detail = client.get(url).json()
+    changed = next(e for e in detail["events"] if e["id"] == event["id"])
+    assert changed["kind"] == "applied" and changed["completed_on"] is None
+    assert detail["application"]["status"] == "applied"
+
+    assert client.patch(path, json={"kind": "fiction"}).status_code == 422
+    assert client.patch(path, json={"kind": "offer", "completed": True}).status_code == 422
+    assert client.patch("/api/events/99999", json={"kind": "offer"}).status_code == 404

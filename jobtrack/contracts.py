@@ -31,15 +31,17 @@ class ApplicationUpdate(BaseModel):
 
 
 class EventUpdate(BaseModel):
-    """Set exactly one: ``completed`` or ``declined``. False clears that mark."""
+    """Set exactly one: ``completed`` or ``declined`` (False clears that mark),
+    or ``kind`` to correct what the email was classified as."""
 
     completed: bool | None = None
     declined: bool | None = None
+    kind: Literal["applied", "assessment", "interview", "offer", "rejected", "outreach"] | None = None
 
     @model_validator(mode="after")
     def _exactly_one(self):
-        if (self.completed is None) == (self.declined is None):
-            raise ValueError("Send either completed or declined")
+        if sum(v is not None for v in (self.completed, self.declined, self.kind)) != 1:
+            raise ValueError("Send one of completed, declined or kind")
         return self
 
 

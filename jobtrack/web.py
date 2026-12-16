@@ -832,7 +832,13 @@ def create_app(
 
     @app.patch("/api/events/{event_id}")
     def update_event(event_id: int, payload: EventUpdate):
-        """Mark one interview completed or declined, or undo that."""
+        """Correct one email's kind, or mark one interview completed or declined."""
+        if payload.kind is not None:
+            with editing() as store:
+                app_id = store.set_event_kind(event_id, payload.kind)
+                if app_id is None:
+                    raise HTTPException(status_code=404, detail="No such event")
+                return {"application": _serialize_application(store.get_application(app_id))}
         if payload.completed is not None:
             outcome = "done" if payload.completed else None
         else:
