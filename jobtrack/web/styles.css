@@ -3530,3 +3530,10 @@ dialog .modal-header .icon-button:focus-visible {
 #email-destination .question-picker:empty {
   display: none;
 }
+
+.detail-head-meta select {
+  width: auto;
+  min-height: 0;
+  padding: 5px 8px;
+  font-size: 12px;
+}

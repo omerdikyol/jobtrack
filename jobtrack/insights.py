@@ -374,7 +374,7 @@ def upcoming(store, category=None, as_of=None) -> list[dict]:
     items = []
     for row in store.conn.execute(
         f"SELECT e.id, e.application_id, e.kind, e.details, e.thread_id, a.company, a.role, "
-        f"a.assessment_outcome, e.completed_on, e.declined_on "
+        f"a.assessment_outcome, a.status_override, e.completed_on, e.declined_on "
         f"FROM events e JOIN applications a ON a.id = e.application_id WHERE {' AND '.join(where)}",
         params,
     ):
@@ -384,6 +384,14 @@ def upcoming(store, category=None, as_of=None) -> list[dict]:
             continue
         # An interview the user marked done or turned down is no longer coming up.
         if row["completed_on"] or row["declined_on"]:
+            continue
+        # The user said this never got to an interview (misread mail) or is over.
+        # Snapshots show email history only, so the correction does not apply.
+        if (
+            row["kind"] == "interview"
+            and not as_of
+            and row["status_override"] not in (None, "interview", "offer")
+        ):
             continue
         # A deadline for a test the user took or skipped is no longer coming up.
         if row["kind"] == "assessment" and row["assessment_outcome"] and not details.get("when"):

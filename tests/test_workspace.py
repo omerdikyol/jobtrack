@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from jobtrack.analyze import Analyzer, build_analyzer
+from jobtrack.insights import upcoming
 from jobtrack.models import Classification
 from jobtrack.store import SCHEMA, Store, SyncBusyError
 from jobtrack.sync import run_sync
@@ -145,6 +146,19 @@ def test_notes_and_status_override_survive_sync_and_reset_to_automatic(store):
     assert historical.status == "rejected" and historical.status_override is None
     store.update_application(app_id, {"status_override": None})
     assert store.get_application(app_id).status == "rejected"
+
+
+def test_status_override_below_interview_drops_it_from_upcoming(store):
+    _, app_id = event(store, kind="interview")
+    with store.conn:
+        store.conn.execute(
+            """UPDATE events SET details = '{"when": "2999-01-01T10:00:00+00:00"}'"""
+        )
+    assert [i["application_id"] for i in upcoming(store)] == [app_id]
+    store.update_application(app_id, {"status_override": "applied"})
+    assert upcoming(store) == []
+    store.update_application(app_id, {"status_override": None})
+    assert len(upcoming(store)) == 1
 
 
 def test_sync_lock_is_shared_across_store_connections(store):
