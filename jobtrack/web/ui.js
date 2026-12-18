@@ -97,13 +97,24 @@ export const outcomeOf = (a) => {
   // Some interview emails marked, not all: say how far it got.
   return [done && `${done}/${total} completed`, declined && `${declined}/${total} declined`].filter(Boolean).join(", ");
 };
-export function badge(kind, outcome) {
+function badgeSpec(kind, outcome) {
   kind = kind in tones ? kind : "applied";
   const [bg, ink, border] = tones[kind];
   // A skipped assessment reads as a dead end, so it takes the grey "no response" tone.
   const tone = (kind === "assessment" && outcome === "skipped") || (kind === "interview" && outcome === "declined") ? "ghosted" : kind;
   const suffix = kind === "interview" && outcome ? ` (${{ done: "Completed", declined: "Declined" }[outcome] || outcome})` : kind === "assessment" && outcome ? (outcome === "done" ? " (Completed)" : " (Skipped)") : "";
-  return `<span class="badge" style="--badge-bg:${bg};--badge-ink:${ink};--badge-border:${border};--stage-color:var(--${tone})"><span class="status-dot"></span>${labels[kind]}${suffix}</span>`;
+  return {
+    style: `--badge-bg:${bg};--badge-ink:${ink};--badge-border:${border};--stage-color:var(--${tone})`,
+    text: `${labels[kind]}${suffix}`,
+  };
+}
+export function badge(kind, outcome) {
+  const { style, text } = badgeSpec(kind, outcome);
+  return `<span class="badge" style="${style}"><span class="status-dot"></span>${text}</span>`;
+}
+export function statusPicker(kind, outcome, attrs, optionsHTML, title = "") {
+  const { style, text } = badgeSpec(kind, outcome);
+  return `<span class="badge status-picker" style="${style}"${title ? ` title="${escapeHTML(title)}"` : ""}><span class="status-dot"></span><span class="status-picker-label">${text}</span>${icon("chevron")}<select ${attrs}>${optionsHTML}</select></span>`;
 }
 export const shortDate = (iso) =>
   new Date(iso).toLocaleDateString(undefined, {
