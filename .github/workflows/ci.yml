@@ -52,3 +52,22 @@ jobs:
       # discovered when someone tries to install the package.
       - name: Check the built artifacts
         run: python -m twine check dist/*
+
+  # The home server deploys the `deploy` branch, so only tested commits reach it.
+  deploy:
+    needs: [test, package]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move the deploy branch to this commit
+        run: |
+          if git rev-parse -q --verify origin/deploy >/dev/null && git merge-base --is-ancestor "$GITHUB_SHA" origin/deploy; then
+            echo "deploy is already at or past this commit"
+          else
+            git push origin "$GITHUB_SHA:refs/heads/deploy"
+          fi
